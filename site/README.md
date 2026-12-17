@@ -20,9 +20,19 @@ To stop: `docker compose down`. Adding `-v` also deletes every inventory.
 
 ## Use it on the CS2 server
 
-The PixelSkins plugin (`plugin/PixelSkins`, installed by PixelLan Host) reads the site from `invsim_url` in
+The PixelSkins plugin ([`plugin/`](../plugin/README.md), installed by PixelLan Host) reads the site from `invsim_url` in
 `cfg/PixelSkins/config.cfg`. On a server that already has the file, change `game/csgo/cfg/PixelSkins/config.cfg` instead:
 the app never overwrites it.
+
+## Publish it with Cloudflare Tunnel
+
+No open ports on the router. Create a tunnel in the Cloudflare dashboard with a route to `http://web:3000`, then set
+`CLOUDFLARE_TUNNEL_TOKEN`, `COMPOSE_PROFILES=tunnel` and `PUBLIC_URL` (the `https://` address) in `.env` and run
+`docker compose up -d`.
+
+## Backup
+
+`./backup.sh` saves the database to `backup/` and keeps 14 days. Run it daily from cron or a systemd timer.
 
 ## Update
 

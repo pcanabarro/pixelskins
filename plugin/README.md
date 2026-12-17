@@ -1,8 +1,8 @@
 # PixelSkins plugin
 
-CounterStrikeSharp plugin that gives players the skins they picked on the PixelSkins site (`pixelskins/`).
+CounterStrikeSharp plugin that gives players the skins they picked on the PixelSkins site ([`site/`](../site/README.md)).
 It is [Inventory Simulator](https://github.com/ianlucas/cs2-css-inventory-simulator) **3.8.4** by Ian Lucas (MIT, `License.txt`)
-with a few changes. PixelLan Host ships it and copies it to the server at every start (`app/src/core/skinsPlugin.ts`).
+with a few changes. PixelLan Host ships it and copies it to the server at every start (`app/src/core/skinsPlugin.ts` in the PixelLan repository).
 
 Files keep their upstream names and the settings keep the `invsim_` prefix, so a new upstream release is easy to merge.
 

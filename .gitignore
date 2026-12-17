@@ -1,0 +1,11 @@
+# Secrets and data
+.env
+.env.*
+!.env.example
+backup/
+*.dump
+*.sql.gz
+
+# Build output
+bin/
+obj/
