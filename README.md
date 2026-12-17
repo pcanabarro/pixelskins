@@ -3,9 +3,28 @@
 A self-hosted skins site for CS2 servers, and the server plugin that puts those skins in the game.
 Players sign in with Steam, pick knives, gloves and skins, and type `!ws` in game.
 
+<p align="center"><img src="docs/inventory.png" alt="PixelSkins inventory: weapon categories, a strip of other players to copy skins from, and the equipped knife, gloves and skins" width="900"></p>
+
 Live at <https://skin.canabarro.me>. Based on
 [Inventory Simulator](https://github.com/ianlucas/cs2-inventory-simulator) and its
 [CounterStrikeSharp plugin](https://github.com/ianlucas/cs2-css-inventory-simulator), by Ian Lucas (MIT).
+
+## How it works
+
+1. **Sign in with Steam**, with the account you play CS2 with.
+2. **Equip what you like:** knives, gloves and weapon skins, for CT, T or both sides.
+3. **Type `!ws` in game.** The server loads what you picked.
+
+Saw a skin you liked on a friend? Open their inventory from the strip at the top, click the item and choose
+**Copy to my inventory**.
+
+<p align="center"><img src="docs/copy-skin.png" alt="Another player's inventory with the item menu open and the Copy to my inventory option" width="900"></p>
+
+It works on the phone too:
+
+<p align="center"><img src="docs/phone.png" alt="PixelSkins on a phone" width="300"></p>
+
+## What is in this repository
 
 | Folder | What it is |
 |---|---|
