@@ -1,5 +1,75 @@
+diff --git a/app/admin.server.ts b/app/admin.server.ts
+new file mode 100644
+index 0000000..b322017
+--- /dev/null
++++ b/app/admin.server.ts
+@@ -0,0 +1,64 @@
++/*---------------------------------------------------------------------------------------------
++ *  PixelSkins: password login of the /admin page. Off while ADMIN_PASSWORD is empty.
++ *--------------------------------------------------------------------------------------------*/
++
++import { createHash, createHmac, timingSafeEqual } from "node:crypto";
++import { createCookie } from "react-router";
++import { SESSION_SECRET } from "./env.server";
++import { consumeRateLimitToken } from "./models/rate-limit.server";
++
++const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? "";
++const MAX_AGE_SECONDS = 60 * 60 * 24 * 7;
++/** Five tries, then one more every minute. */
++const LOGIN_RATE_LIMIT = { capacity: 5, refillIntervalSeconds: 60 };
++
++export const isAdminEnabled = ADMIN_PASSWORD !== "";
++
++const adminCookie = createCookie("_admin", {
++  httpOnly: true,
++  maxAge: MAX_AGE_SECONDS,
++  // Not "/admin": client navigations request "/admin.data", which that path does not match.
++  path: "/",
++  sameSite: "strict",
++  // Changing the password signs everyone out.
++  secrets: [
++    createHmac("sha256", SESSION_SECRET)
++      .update(`admin:${ADMIN_PASSWORD}`)
++      .digest("hex")
++  ],
++  secure: process.env.NODE_ENV === "production"
++});
++
++function digest(value: string) {
++  return createHash("sha256").update(value).digest();
++}
++
++export async function isAdminRequest(request: Request) {
++  if (!isAdminEnabled) {
++    return false;
++  }
++  const value = await adminCookie.parse(request.headers.get("Cookie"));
++  return typeof value?.expires === "number" && value.expires > Date.now();
++}
++
++export async function consumeAdminLoginAttempt(request: Request) {
++  // The site is only reachable through Cloudflare Tunnel or from this machine.
++  const ip = request.headers.get("CF-Connecting-IP") ?? "local";
++  return await consumeRateLimitToken(`admin-login:${ip}`, LOGIN_RATE_LIMIT);
++}
++
++export function isAdminPassword(password: string) {
++  return (
++    isAdminEnabled && timingSafeEqual(digest(password), digest(ADMIN_PASSWORD))
++  );
++}
++
++export async function createAdminCookie() {
++  return await adminCookie.serialize({
++    expires: Date.now() + MAX_AGE_SECONDS * 1000
++  });
++}
++
++export async function clearAdminCookie() {
++  return await adminCookie.serialize("", { maxAge: 0 });
++}
 diff --git a/app/components/app-context.tsx b/app/components/app-context.tsx
-index ef78549..4b85a35 100644
+index ef78549..fafb8ef 100644
 --- a/app/components/app-context.tsx
 +++ b/app/components/app-context.tsx
 @@ -37,6 +37,7 @@ import {
@@ -10,7 +80,15 @@ index ef78549..4b85a35 100644
  import {
    EquippedInventory,
    createEquippedInventory
-@@ -234,6 +235,9 @@ export function AppProvider({
+@@ -121,6 +122,7 @@ export function useEquippedInventory() {
+ 
+ export function AppProvider({
+   children,
++  players,
+   preferences,
+   rules,
+   user
+@@ -234,6 +236,9 @@ export function AppProvider({
      ]
    );
  
@@ -20,7 +98,7 @@ index ef78549..4b85a35 100644
    const items = useMemo(
      () =>
        (preferences.hideFilters
-@@ -243,19 +247,19 @@ export function AppProvider({
+@@ -243,19 +248,19 @@ export function AppProvider({
          inventory
            .getAll()
            .filter(
@@ -44,6 +122,14 @@ index ef78549..4b85a35 100644
        preferences.hideFilters,
        inventoryFilter.sortItems
      ]
+@@ -271,6 +276,7 @@ export function AppProvider({
+         items,
+         loadouts,
+         translation: translation,
++        players,
+         preferences,
+         rules,
+         setInventory,
 diff --git a/app/components/category-icon.tsx b/app/components/category-icon.tsx
 new file mode 100644
 index 0000000..fb81581
@@ -97,10 +183,10 @@ index 0000000..fb81581
 +}
 diff --git a/app/components/default-items-toggle.tsx b/app/components/default-items-toggle.tsx
 new file mode 100644
-index 0000000..2e62565
+index 0000000..ba515ae
 --- /dev/null
 +++ b/app/components/default-items-toggle.tsx
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,59 @@
 +import { faEye, faEyeSlash } from "@fortawesome/free-solid-svg-icons";
 +import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 +import clsx from "clsx";
@@ -108,6 +194,7 @@ index 0000000..2e62565
 +import { ApiActionPreferencesUrl } from "~/routes/api.action.preferences._index";
 +import { hasOwnItems } from "~/shared/inventory-filters";
 +import { useInventory, usePreferences, useTranslate } from "./app-context";
++import { ButtonWithTooltip } from "./button-with-tooltip";
 +
 +/** PixelSkins: the "hide default items" setting as a button. Saved like the Settings page does. */
 +export function DefaultItemsToggle() {
@@ -141,25 +228,26 @@ index 0000000..2e62565
 +  }
 +
 +  return (
-+    <button
++    <ButtonWithTooltip
++      aria-label={translate("SettingsHideFreeItems")}
 +      aria-pressed={hideFreeItems}
 +      className={clsx(
-+        "px-toggle font-display flex items-center gap-3 px-2 py-1 text-sm",
++        "px-toggle flex items-center px-1.5 py-1",
 +        hideFreeItems && "px-toggle-on"
 +      )}
 +      disabled={fetcher.state !== "idle"}
 +      onClick={handleClick}
++      tooltip={translate("SettingsHideFreeItems")}
 +    >
 +      <FontAwesomeIcon
 +        className="h-4 w-5"
 +        icon={hideFreeItems ? faEyeSlash : faEye}
 +      />
-+      {translate("SettingsHideFreeItems")}
-+    </button>
++    </ButtonWithTooltip>
 +  );
 +}
 diff --git a/app/components/header.tsx b/app/components/header.tsx
-index 7eefa5e..8ae26ed 100644
+index 7eefa5e..c91a123 100644
 --- a/app/components/header.tsx
 +++ b/app/components/header.tsx
 @@ -8,7 +8,6 @@ import {
@@ -170,7 +258,7 @@ index 7eefa5e..8ae26ed 100644
    faPeopleGroup,
    faPersonRifle,
    faRightFromBracket,
-@@ -17,6 +16,7 @@ import {
+@@ -17,24 +16,29 @@ import {
  import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
  import { useToggle } from "@uidotdev/usehooks";
  import clsx from "clsx";
@@ -178,7 +266,8 @@ index 7eefa5e..8ae26ed 100644
  import { useCraftFilterRules } from "~/components/hooks/use-craft-filter-rules";
  import { useCssHeightVariable } from "~/components/hooks/use-css-height-variable";
  import { useIsDesktop } from "~/components/hooks/use-is-desktop";
-@@ -24,6 +24,7 @@ import { useIsOnTop } from "~/components/hooks/use-is-on-top";
+ import { useIsOnTop } from "~/components/hooks/use-is-on-top";
++import { useProfilePath } from "~/components/hooks/use-profile-path";
  import { ECONOMY_ITEM_FILTERS } from "~/shared/economy-filters";
  import {
    useInventory,
@@ -186,7 +275,13 @@ index 7eefa5e..8ae26ed 100644
    usePreferences,
    useRules,
    useTranslate,
-@@ -35,6 +36,7 @@ import { InventoryShare } from "./inventory-share";
+   useUser
+ } from "./app-context";
++import { DefaultItemsToggle } from "./default-items-toggle";
+ import { HeaderLink } from "./header-link";
+ import { InventoryFilter } from "./inventory-filter";
+-import { InventoryShare } from "./inventory-share";
++import { InventoryShareButton } from "./inventory-share-button";
  import { useItemSelector } from "./item-selector-context";
  import { Logo } from "./logo";
  import { ProfileUser } from "./profile-user";
@@ -194,7 +289,7 @@ index 7eefa5e..8ae26ed 100644
  
  export function Header({
    profile,
-@@ -46,6 +48,7 @@ export function Header({
+@@ -46,12 +50,14 @@ export function Header({
    const user = useUser();
    const [inventory] = useInventory();
    const { hideFilters } = usePreferences();
@@ -202,7 +297,14 @@ index 7eefa5e..8ae26ed 100644
    const translate = useTranslate();
    const [itemSelector] = useItemSelector();
    const craftFilter = useCraftFilterRules();
-@@ -59,6 +62,12 @@ export function Header({
+   const [isMenuOpen, toggleIsMenuOpen] = useToggle(false);
+   const isDesktop = useIsDesktop();
+   const isOnTop = useIsOnTop();
++  const profilePath = useProfilePath();
+   const { appHideLogo, appHideAuth, appShowCommunity } = useRules();
+   const ref = useCssHeightVariable<HTMLDivElement>("--header-height");
+ 
+@@ -59,6 +65,12 @@ export function Header({
      toggleIsMenuOpen(false);
    }
  
@@ -215,7 +317,7 @@ index 7eefa5e..8ae26ed 100644
    const isInventoryFull = inventory.isFull();
    const cannotCraftItems =
      ECONOMY_ITEM_FILTERS.filter(craftFilter).length === 0;
-@@ -74,14 +83,30 @@ export function Header({
+@@ -74,14 +86,30 @@ export function Header({
        )}
        ref={ref}
      >
@@ -249,7 +351,7 @@ index 7eefa5e..8ae26ed 100644
            <button
              className="px-2 py-1 lg:hidden"
              onClick={() => toggleIsMenuOpen()}
-@@ -103,23 +128,6 @@ export function Header({
+@@ -103,23 +131,6 @@ export function Header({
                  onClick={closeMenu}
                  tabSound="tab_mainmenu_inventory"
                />
@@ -273,6 +375,37 @@ index 7eefa5e..8ae26ed 100644
                {profile === undefined && (
                  <HeaderLink
                    className="max-w-30"
+@@ -130,6 +141,7 @@ export function Header({
+                   tabSound="tab_mainmenu_loadout"
+                 />
+               )}
++              {isDesktop && showInventoryFilter && <DefaultItemsToggle />}
+               {appShowCommunity && (
+                 <HeaderLink
+                   className="max-w-30"
+@@ -162,6 +174,9 @@ export function Header({
+               ) : (
+                 <>
+                   <div className="gap-2 lg:flex lg:flex-1 lg:items-center lg:justify-end">
++                    {isDesktop && profilePath !== undefined && (
++                      <InventoryShareButton path={profilePath} />
++                    )}
+                     {!appHideAuth && (
+                       <HeaderLink
+                         collapsed={isDesktop}
+@@ -196,9 +211,9 @@ export function Header({
+       {profile !== undefined && (
+         <ProfileUser avatar={profile.avatar} name={profile.name} />
+       )}
+-      {showInventoryFilter &&
+-        !isSelectingAnItem &&
+-        (hideFilters ? <InventoryShare /> : <InventoryFilter />)}
++      {showInventoryFilter && !isSelectingAnItem && !hideFilters && (
++        <InventoryFilter />
++      )}
+     </div>
+   );
+ }
 diff --git a/app/components/hooks/use-inventory-filter-state.ts b/app/components/hooks/use-inventory-filter-state.ts
 index f859269..067081b 100644
 --- a/app/components/hooks/use-inventory-filter-state.ts
@@ -456,8 +589,27 @@ index 9f40b32..b90a5cc 100644
    );
    const [model, setModel] = useState<string | undefined>();
    const [query, setQuery] = useInput("");
+diff --git a/app/components/hooks/use-root-layout.ts b/app/components/hooks/use-root-layout.ts
+index 011edf4..669aaf4 100644
+--- a/app/components/hooks/use-root-layout.ts
++++ b/app/components/hooks/use-root-layout.ts
+@@ -24,11 +24,13 @@ export function useRootLayout(): {
+     ({ id }) => id === "routes/community._index"
+   );
+ 
++  const isAdmin = matches.some(({ id }) => id === "routes/admin._index");
++
+   return {
+     background: !isProfile,
+     footer: true,
+     header: true,
+-    inventory: !isProfile && !isLoadouts && !isCommunity,
++    inventory: !isProfile && !isLoadouts && !isCommunity && !isAdmin,
+     profile
+   };
+ }
 diff --git a/app/components/inventory-filter.tsx b/app/components/inventory-filter.tsx
-index 1d6ca56..124d6ef 100644
+index 1d6ca56..3e0f702 100644
 --- a/app/components/inventory-filter.tsx
 +++ b/app/components/inventory-filter.tsx
 @@ -10,66 +10,55 @@ import {
@@ -472,12 +624,15 @@ index 1d6ca56..124d6ef 100644
    INVENTORY_SORTERS
  } from "~/shared/inventory-filters";
 -import { useInventoryFilter, useTranslate } from "./app-context";
-+import { useInventoryFilter, usePreferences, useTranslate } from "./app-context";
-+import { CategoryIcon } from "./category-icon";
-+import { DefaultItemsToggle } from "./default-items-toggle";
- import { useProfilePath } from "./hooks/use-profile-path";
+-import { useProfilePath } from "./hooks/use-profile-path";
 -import { InventoryFilterButton } from "./inventory-filter-button";
- import { InventoryShareButton } from "./inventory-share-button";
+-import { InventoryShareButton } from "./inventory-share-button";
++import {
++  useInventoryFilter,
++  usePreferences,
++  useTranslate
++} from "./app-context";
++import { CategoryIcon } from "./category-icon";
  import { Select } from "./select";
  
  export function InventoryFilter() {
@@ -494,8 +649,8 @@ index 1d6ca56..124d6ef 100644
      setSorter,
      sorter
    } = useInventoryFilter();
+-  const profilePath = useProfilePath();
 +  const { language } = usePreferences();
-   const profilePath = useProfilePath();
  
 -  const secondaryFilters =
 -    INVENTORY_SECONDARY_FILTERS[INVENTORY_PRIMARY_FILTERS[primaryIndex]];
@@ -556,19 +711,156 @@ index 1d6ca56..124d6ef 100644
          <div className="flex-1">
            <div className="group flex w-[320px] items-center gap-4">
              <FontAwesomeIcon
-@@ -88,6 +77,7 @@ export function InventoryFilter() {
+@@ -88,9 +77,6 @@ export function InventoryFilter() {
              />
            </div>
          </div>
-+        <DefaultItemsToggle />
-         {profilePath !== undefined && (
-           <InventoryShareButton path={profilePath} />
-         )}
+-        {profilePath !== undefined && (
+-          <InventoryShareButton path={profilePath} />
+-        )}
+         <div className="font-display flex items-center gap-3">
+           <FontAwesomeIcon
+             className="h-4 text-white"
+diff --git a/app/components/inventory-item.tsx b/app/components/inventory-item.tsx
+index 385cde9..b42016d 100644
+--- a/app/components/inventory-item.tsx
++++ b/app/components/inventory-item.tsx
+@@ -13,7 +13,10 @@ import { useCopyToClipboard } from "@uidotdev/usehooks";
+ import clsx from "clsx";
+ import { ComponentProps } from "react";
+ import { useInventoryItemFloating } from "~/components/hooks/use-inventory-item-floating";
+-import { useEditItemFilter } from "~/components/hooks/use-item-hide-filters";
++import {
++  useCraftItemFilter,
++  useEditItemFilter
++} from "~/components/hooks/use-item-hide-filters";
+ import { useLoadoutItemWarning } from "~/components/hooks/use-loadouts";
+ import { useViewerAvailability } from "~/components/hooks/use-viewer-availability";
+ import { getInventoryItemShareUrl } from "~/inventory.client";
+@@ -57,6 +60,7 @@ export function InventoryItem({
+   onApplySticker,
+   onAttachCharm,
+   onClick,
++  onCopy,
+   onDepositToStorageUnit,
+   onDetachCharm,
+   onDetachCharmWithTool,
+@@ -98,6 +102,8 @@ export function InventoryItem({
+   onApplySticker?: (uid: number) => void;
+   onAttachCharm?: (uid: number) => void;
+   onClick?: (uid: number) => void;
++  /** Offers to copy someone else's item along with the inspect actions. */
++  onCopy?: (uid: number) => void;
+   onDepositToStorageUnit?: (uid: number) => void;
+   onDetachCharm?: (uid: number) => void;
+   onDetachCharmWithTool?: (uid: number) => void;
+@@ -148,6 +154,7 @@ export function InventoryItem({
+   const [inventory] = useInventory();
+   const equippedInventory = useEquippedInventory();
+   const user = useUser();
++  const isItemCraftable = useCraftItemFilter();
+   const isItemEditable = useEditItemFilter();
+   const { canUse3d: canUse3dAttach } = useViewerAvailability(item, {
+     attachment: true
+@@ -275,7 +282,13 @@ export function InventoryItem({
+       label: translate("InventoryItemInspect"),
+       onClick: close(() => onInspectItem?.(uid))
+     },
+-    ...inspectInGameMenu
++    ...inspectInGameMenu,
++    {
++      condition:
++        onCopy !== undefined && !isStorageUnit && isItemCraftable(item),
++      label: translate("InventoryItemCopyToMine"),
++      onClick: close(() => onCopy?.(uid))
++    }
+   ];
+ 
+   const hasContextMenu =
+diff --git a/app/components/inventory-share-button.tsx b/app/components/inventory-share-button.tsx
+index 78853b6..11e9d78 100644
+--- a/app/components/inventory-share-button.tsx
++++ b/app/components/inventory-share-button.tsx
+@@ -3,10 +3,11 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
+-import { faShareNodes } from "@fortawesome/free-solid-svg-icons";
++import { faCheck, faShareNodes } from "@fortawesome/free-solid-svg-icons";
+ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+ import { useCopyToClipboard } from "@uidotdev/usehooks";
+ import { useTranslate } from "./app-context";
++import { ButtonWithTooltip } from "./button-with-tooltip";
+ import { useTimedState } from "./hooks/use-timed-state";
+ 
+ export function InventoryShareButton({ path }: { path: string }) {
+@@ -19,13 +20,19 @@ export function InventoryShareButton({ path }: { path: string }) {
+     triggerCopied();
+   }
+ 
++  const label = translate(copied ? "InventoryShareCopied" : "InventoryShare");
++
+   return (
+-    <button
+-      className="font-display flex cursor-default items-center gap-3 rounded-xs px-2 py-1 text-sm transition-all hover:bg-neutral-500/40"
++    <ButtonWithTooltip
++      aria-label={label}
++      className="flex items-center px-2 py-1 transition-all hover:bg-black/30"
+       onClick={handleClick}
++      tooltip={label}
+     >
+-      <FontAwesomeIcon className="h-4 text-white" icon={faShareNodes} />
+-      {copied ? translate("InventoryShareCopied") : translate("InventoryShare")}
+-    </button>
++      <FontAwesomeIcon
++        className="h-4 text-white"
++        icon={copied ? faCheck : faShareNodes}
++      />
++    </ButtonWithTooltip>
+   );
+ }
+diff --git a/app/components/inventory-share.tsx b/app/components/inventory-share.tsx
+deleted file mode 100644
+index dbf1357..0000000
+--- a/app/components/inventory-share.tsx
++++ /dev/null
+@@ -1,23 +0,0 @@
+-/*---------------------------------------------------------------------------------------------
+- *  Copyright (c) Ian Lucas. All rights reserved.
+- *  Licensed under the MIT License. See License.txt in the project root for license information.
+- *--------------------------------------------------------------------------------------------*/
+-
+-import { useProfilePath } from "./hooks/use-profile-path";
+-import { InventoryShareButton } from "./inventory-share-button";
+-
+-export function InventoryShare() {
+-  const profilePath = useProfilePath();
+-
+-  if (profilePath === undefined) {
+-    return null;
+-  }
+-
+-  return (
+-    <div className="hidden lg:block">
+-      <div className="m-auto flex w-5xl items-center justify-end py-1.5">
+-        <InventoryShareButton path={profilePath} />
+-      </div>
+-    </div>
+-  );
+-}
 diff --git a/app/components/inventory.tsx b/app/components/inventory.tsx
-index 41adf75..3278fc8 100644
+index 41adf75..dfaf897 100644
 --- a/app/components/inventory.tsx
 +++ b/app/components/inventory.tsx
-@@ -53,6 +53,13 @@ import { RenamePet } from "./rename-pet";
+@@ -46,6 +46,7 @@ import { InventoryPageGrid } from "./inventory-grid";
+ import { InventoryLoadoutNotice } from "./inventory-loadout-notice";
+ import { InventorySelectedItem } from "./inventory-selected-item";
+ import { useItemSelector } from "./item-selector-context";
++import { PlayersStrip } from "./players-strip";
+ import { Presence } from "./presence";
+ import { RemoveItemPatch } from "./remove-item-patch";
+ import { RenameItem } from "./rename-item";
+@@ -53,6 +54,13 @@ import { RenamePet } from "./rename-pet";
  import { RenameStorageUnit } from "./rename-storage-unit";
  import { ScrapeItemSticker } from "./scrape-item-sticker";
  import { SealItemSticker } from "./seal-item-sticker";
@@ -582,7 +874,7 @@ index 41adf75..3278fc8 100644
  import { SwapItemsStatTrak } from "./swap-items-stattrak";
  import { UnlockCase } from "./unlock-case";
  import { UnpackItem } from "./unpack-item";
-@@ -62,7 +69,7 @@ export function Inventory() {
+@@ -62,7 +70,7 @@ export function Inventory() {
    const translate = useTranslate();
    const sync = useSync();
    const items = useInventoryItems();
@@ -591,7 +883,7 @@ index 41adf75..3278fc8 100644
    const { hideFilters } = usePreferences();
    const [inventory, setInventory] = useInventory();
    const [itemSelector, setItemSelector] = useItemSelector();
-@@ -299,6 +306,11 @@ export function Inventory() {
+@@ -299,6 +307,11 @@ export function Inventory() {
      : hideFilters
        ? items
        : items.filter(filterItems);
@@ -603,7 +895,7 @@ index 41adf75..3278fc8 100644
  
    return (
      <>
-@@ -308,10 +320,19 @@ export function Inventory() {
+@@ -308,10 +321,20 @@ export function Inventory() {
            onDismiss={dismissSelectItem}
          />
        ) : (
@@ -611,6 +903,7 @@ index 41adf75..3278fc8 100644
 +        <>
 +          <SignInNotice />
 +          <InventoryLoadoutNotice />
++          <PlayersStrip />
 +        </>
        )}
 -      <InventoryPageGrid items={displayedItems} layoutKey="inventory">
@@ -626,7 +919,7 @@ index 41adf75..3278fc8 100644
            <InventoryItem
              {...item}
              {...(isSelectingAnItem
-@@ -351,7 +372,8 @@ export function Inventory() {
+@@ -351,7 +374,8 @@ export function Inventory() {
                    ownApplicableStickers
                  })}
            />
@@ -636,7 +929,7 @@ index 41adf75..3278fc8 100644
        </InventoryPageGrid>
        {displayedItems.length === 0 && (
          <div className="m-auto flex justify-center select-none lg:w-5xl">
-@@ -361,6 +383,9 @@ export function Inventory() {
+@@ -361,6 +385,9 @@ export function Inventory() {
            </div>
          </div>
        )}
@@ -659,6 +952,135 @@ index 33de49c..61d0535 100644
        {categories.map((filter, index) => (
          <ChipMenuItem
            isActive={
+diff --git a/app/components/players-strip.tsx b/app/components/players-strip.tsx
+new file mode 100644
+index 0000000..5966ddd
+--- /dev/null
++++ b/app/components/players-strip.tsx
+@@ -0,0 +1,69 @@
++/*---------------------------------------------------------------------------------------------
++ *  PixelSkins: other players, each linking to the inventory where their skins can be copied.
++ *--------------------------------------------------------------------------------------------*/
++
++import clsx from "clsx";
++import { useEffect, useRef, useState } from "react";
++import { Link } from "react-router";
++import { useAppContext, useTranslate } from "./app-context";
++
++const SECONDS_PER_PLAYER = 4;
++
++export function PlayersStrip() {
++  const translate = useTranslate();
++  const { players } = useAppContext();
++  const viewportRef = useRef<HTMLDivElement>(null);
++  const listRef = useRef<HTMLUListElement>(null);
++  const [isOverflowing, setIsOverflowing] = useState(false);
++
++  // Only moves when the players do not fit.
++  useEffect(() => {
++    const viewport = viewportRef.current;
++    const list = listRef.current;
++    if (viewport === null || list === null) {
++      return;
++    }
++    const observer = new ResizeObserver(() =>
++      setIsOverflowing(list.offsetWidth > viewport.clientWidth)
++    );
++    observer.observe(viewport);
++    observer.observe(list);
++    return () => observer.disconnect();
++  }, [players.length]);
++
++  if (players.length === 0) {
++    return null;
++  }
++
++  function renderPlayers(isCopy: boolean) {
++    return players.map(({ avatar, id, itemCount, name }) => (
++      <li key={id}>
++        <Link tabIndex={isCopy ? -1 : undefined} to={`/profiles/${id}`}>
++          <img alt="" draggable={false} src={avatar} />
++          <span className="max-w-40 truncate">{name}</span>
++          <small>{translate("AdminItems", String(itemCount))}</small>
++        </Link>
++      </li>
++    ));
++  }
++
++  return (
++    <section
++      aria-label={translate("PlayersStripTitle")}
++      className="px-players font-display"
++    >
++      <strong>{translate("PlayersStripTitle")}</strong>
++      <div className="px-players-viewport" ref={viewportRef}>
++        <div
++          className={clsx("px-players-track", isOverflowing && "px-moving")}
++          style={{
++            animationDuration: `${players.length * SECONDS_PER_PLAYER}s`
++          }}
++        >
++          <ul ref={listRef}>{renderPlayers(false)}</ul>
++          {isOverflowing && <ul aria-hidden>{renderPlayers(true)}</ul>}
++        </div>
++      </div>
++    </section>
++  );
++}
+diff --git a/app/components/profile-inventory.tsx b/app/components/profile-inventory.tsx
+index 1c0e592..b3e4f39 100644
+--- a/app/components/profile-inventory.tsx
++++ b/app/components/profile-inventory.tsx
+@@ -5,11 +5,13 @@
+ 
+ import { CS2Inventory, CS2InventoryData } from "@ianlucas/cs2-lib";
+ import { useMemo } from "react";
++import { useNavigate } from "react-router";
+ import { useInspectItem } from "~/components/hooks/use-inspect-item";
++import { getInventoryItemShareUrl } from "~/inventory.client";
+ import { createEquippedInventory } from "~/shared/inventory-equipped";
+ import { sortItemsByEquipped, transform } from "~/shared/inventory-transform";
+ import type { Loadout } from "~/shared/loadout";
+-import { useInventory, useTranslate } from "./app-context";
++import { useInventory, useTranslate, useUser } from "./app-context";
+ import { InfoIcon } from "./info-icon";
+ import { InspectItem } from "./inspect-item";
+ import { InventoryPageGrid } from "./inventory-grid";
+@@ -34,6 +36,8 @@ export function ProfileInventory({
+   };
+ }) {
+   const translate = useTranslate();
++  const navigate = useNavigate();
++  const user = useUser();
+   // AppProvider replaces the user's inventory after loading item translations,
+   // so rebuilding along with it keeps item names in the current language.
+   const [userInventory] = useInventory();
+@@ -59,6 +63,17 @@ export function ProfileInventory({
+   const { closeInspectItem, handleInspectItem, inspectItem } = useInspectItem();
+   const inspectedItem = items.find(({ uid }) => uid === inspectItem?.uid)?.item;
+ 
++  /** Opens the same screen as a shared item link, to confirm the copy. */
++  function handleCopy(uid: number) {
++    const item = items.find((item) => item.uid === uid)?.item;
++    if (item !== undefined) {
++      const { pathname, search } = new URL(
++        getInventoryItemShareUrl(item, ownerId)
++      );
++      navigate(pathname + search);
++    }
++  }
++
+   return (
+     <>
+       <InventoryPageGrid items={items} layoutKey={`profile:${ownerId}`}>
+@@ -67,6 +82,7 @@ export function ProfileInventory({
+             {...item}
+             foreign
+             inspectOnly
++            onCopy={user?.id !== ownerId ? handleCopy : undefined}
+             onInspectItem={handleInspectItem}
+           />
+         )}
 diff --git a/app/components/sign-in-notice.tsx b/app/components/sign-in-notice.tsx
 new file mode 100644
 index 0000000..34d7ba9
@@ -797,6 +1219,52 @@ index 0000000..203f8a8
 +    </Link>
 +  );
 +}
+diff --git a/app/models/players.server.ts b/app/models/players.server.ts
+new file mode 100644
+index 0000000..9abf093
+--- /dev/null
++++ b/app/models/players.server.ts
+@@ -0,0 +1,40 @@
++/*---------------------------------------------------------------------------------------------
++ *  PixelSkins: the other players shown above the inventory.
++ *--------------------------------------------------------------------------------------------*/
++
++import { prisma } from "~/db.server";
++import { safeParseJson } from "~/shared/misc";
++import { inventoryAllowProfile } from "./rule.server";
++
++const MAX_PLAYERS = 20;
++
++export function countItems(rawInventory: string | null) {
++  const inventory = safeParseJson(rawInventory ?? "") as
++    { items?: object } | null | undefined;
++  return Object.keys(inventory?.items ?? {}).length;
++}
++
++/** Last seen first, only those with something to copy and an open profile. */
++export async function getOtherPlayers(userId: string) {
++  const users = await prisma.user.findMany({
++    orderBy: { lastSeenAt: "desc" },
++    select: { avatar: true, id: true, name: true, rawInventory: true },
++    take: MAX_PLAYERS,
++    where: { id: { not: userId }, rawInventory: { not: null } }
++  });
++  const players = await Promise.all(
++    users.map(async ({ rawInventory, ...user }) => ({
++      ...user,
++      isAllowed: await inventoryAllowProfile.for(user.id).get(),
++      itemCount: countItems(rawInventory)
++    }))
++  );
++  return players
++    .filter(({ isAllowed, itemCount }) => isAllowed && itemCount > 0)
++    .map(({ avatar, id, itemCount, name }) => ({
++      avatar,
++      id,
++      itemCount,
++      name
++    }));
++}
 diff --git a/app/preferences/toggleable.server.ts b/app/preferences/toggleable.server.ts
 index 5fa3c23..228d555 100644
 --- a/app/preferences/toggleable.server.ts
@@ -810,6 +1278,193 @@ index 5fa3c23..228d555 100644
      hideNewItemLabel: session.get("hideNewItemLabel") === "true" || false,
      hideUnlockFeed: session.get("hideUnlockFeed") === "true" || false,
      prefer2dStickerEditor:
+diff --git a/app/root.tsx b/app/root.tsx
+index 9b1a750..0701b15 100644
+--- a/app/root.tsx
++++ b/app/root.tsx
+@@ -47,6 +47,7 @@ import {
+   VIEWER_EMBED_URL
+ } from "./env.server";
+ import { middleware } from "./middleware.server";
++import { getOtherPlayers } from "./models/players.server";
+ import { getClientRules } from "./models/rule";
+ import { steamCallbackUrl, viewerKey } from "./models/rule.server";
+ import { getUserLoadouts } from "./models/user-loadout.server";
+@@ -102,6 +103,8 @@ export async function loader({ request }: LoaderFunctionArgs) {
+   );
+   const clientRules = await getClientRules(user?.id);
+   return data({
++    // Only for who is signed in, so the list of players is not open to the web.
++    players: user !== undefined ? await getOtherPlayers(user.id) : [],
+     rules: {
+       ...clientRules,
+       assetsBaseUrl: nonEmptyString(ASSETS_BASE_URL),
+diff --git a/app/routes/admin._index.tsx b/app/routes/admin._index.tsx
+new file mode 100644
+index 0000000..5d60bcd
+--- /dev/null
++++ b/app/routes/admin._index.tsx
+@@ -0,0 +1,160 @@
++/*---------------------------------------------------------------------------------------------
++ *  PixelSkins: every player, with a link to their inventory.
++ *--------------------------------------------------------------------------------------------*/
++
++import { data, Form, Link, redirect } from "react-router";
++import {
++  clearAdminCookie,
++  consumeAdminLoginAttempt,
++  createAdminCookie,
++  isAdminEnabled,
++  isAdminPassword,
++  isAdminRequest
++} from "~/admin.server";
++import { useTranslate } from "~/components/app-context";
++import { EditorInput } from "~/components/editor-input";
++import { ModalButton } from "~/components/modal-button";
++import { prisma } from "~/db.server";
++import { middleware } from "~/middleware.server";
++import { countItems } from "~/models/players.server";
++import type { Route } from "./+types/admin._index";
++
++export const meta: Route.MetaFunction = () => [
++  { title: "Admin - PixelSkins" },
++  { name: "robots", content: "noindex" }
++];
++
++export async function loader({ request }: Route.LoaderArgs) {
++  await middleware(request);
++  if (!isAdminEnabled) {
++    throw data(null, { status: 404 });
++  }
++  if (!(await isAdminRequest(request))) {
++    return { users: undefined };
++  }
++  const users = await prisma.user.findMany({
++    orderBy: { lastSeenAt: "desc" },
++    select: {
++      avatar: true,
++      id: true,
++      lastSeenAt: true,
++      name: true,
++      rawInventory: true
++    }
++  });
++  return {
++    users: users.map(({ lastSeenAt, rawInventory, ...user }) => ({
++      ...user,
++      itemCount: countItems(rawInventory),
++      // Formatted here so hydration matches.
++      lastSeen: lastSeenAt.toLocaleString("pt-BR", {
++        dateStyle: "short",
++        timeStyle: "short",
++        timeZone: "America/Sao_Paulo"
++      })
++    }))
++  };
++}
++
++export async function action({ request }: Route.ActionArgs) {
++  if (!isAdminEnabled) {
++    throw data(null, { status: 404 });
++  }
++  const form = await request.formData();
++  if (form.get("intent") === "sign-out") {
++    throw redirect("/admin", {
++      headers: { "Set-Cookie": await clearAdminCookie() }
++    });
++  }
++  if (!(await consumeAdminLoginAttempt(request))) {
++    return data({ error: "AdminTooManyAttempts" as const }, { status: 429 });
++  }
++  if (!isAdminPassword(String(form.get("password") ?? ""))) {
++    return data({ error: "AdminWrongPassword" as const }, { status: 401 });
++  }
++  throw redirect("/admin", {
++    headers: { "Set-Cookie": await createAdminCookie() }
++  });
++}
++
++export default function Admin({
++  actionData,
++  loaderData: { users }
++}: Route.ComponentProps) {
++  const translate = useTranslate();
++
++  if (users === undefined) {
++    return (
++      <Form
++        className="font-display m-auto mt-16 flex w-80 max-w-[calc(100%-2rem)] flex-col gap-3 rounded-sm bg-neutral-900/80 p-6 text-white"
++        method="post"
++      >
++        <label htmlFor="password">{translate("AdminPassword")}</label>
++        <div className="flex">
++          <EditorInput
++            autoComplete="current-password"
++            autoFocus
++            id="password"
++            name="password"
++            required
++            type="password"
++          />
++        </div>
++        {actionData?.error !== undefined && (
++          <p className="text-sm text-red-400" role="alert">
++            {translate(actionData.error)}
++          </p>
++        )}
++        <div className="flex justify-end">
++          <ModalButton type="submit" variant="primary">
++            {translate("AdminSignIn")}
++          </ModalButton>
++        </div>
++      </Form>
++    );
++  }
++
++  return (
++    <main className="font-display m-auto my-8 w-full max-w-3xl px-4 text-white">
++      <div className="mb-4 flex items-center justify-between">
++        <h1 className="text-xl">
++          {translate("AdminPlayers")} ({users.length})
++        </h1>
++        <Form method="post">
++          <ModalButton
++            name="intent"
++            type="submit"
++            value="sign-out"
++            variant="secondary"
++          >
++            {translate("AdminSignOut")}
++          </ModalButton>
++        </Form>
++      </div>
++      <ul className="flex flex-col gap-2">
++        {users.map(({ avatar, id, itemCount, lastSeen, name }) => (
++          <li key={id}>
++            <Link
++              className="flex items-center gap-3 rounded-sm bg-neutral-900/80 p-3 transition hover:bg-neutral-800"
++              to={`/profiles/${id}`}
++            >
++              <img alt="" className="size-10 rounded-full" src={avatar} />
++              <span className="min-w-0 flex-1">
++                <span className="block truncate">{name}</span>
++                <span className="block text-xs text-neutral-400">{id}</span>
++              </span>
++              <span className="text-right text-sm">
++                <span className="block">
++                  {translate("AdminItems", String(itemCount))}
++                </span>
++                <span className="block text-xs text-neutral-400">
++                  {translate("AdminLastSeen", lastSeen)}
++                </span>
++              </span>
++            </Link>
++          </li>
++        ))}
++      </ul>
++    </main>
++  );
++}
 diff --git a/app/shared/inventory-filters.ts b/app/shared/inventory-filters.ts
 index 2b1eeca..011a561 100644
 --- a/app/shared/inventory-filters.ts
@@ -942,10 +1597,27 @@ index 2b1eeca..011a561 100644
    { value: "equipped", label: "Equipped" as const },
    { value: "newest", label: "Newest" as const },
 diff --git a/app/translations/brazilian.ts b/app/translations/brazilian.ts
-index 3c95fb2..f7f8d0f 100644
+index 3c95fb2..d2c09ce 100644
 --- a/app/translations/brazilian.ts
 +++ b/app/translations/brazilian.ts
-@@ -172,7 +172,7 @@ export const brazilian = {
+@@ -8,6 +8,16 @@ import { english } from "./english";
+ // prettier-ignore
+ export const brazilian = {
+   ...english,
++  AdminItems: "{1} itens",
++  AdminLastSeen: "Visto em {1}",
++  AdminPassword: "Senha",
++  AdminPlayers: "Jogadores",
++  AdminSignIn: "Entrar",
++  AdminSignOut: "Sair",
++  AdminTooManyAttempts: "Muitas tentativas. Espere um minuto.",
++  AdminWrongPassword: "Senha incorreta.",
++  PlayersStripTitle: "Copie skins de",
++  InventoryItemCopyToMine: "Copiar para o meu inventário",
+   APIPageHeader: "API para programadores",
+   ApplyKeychainHintMoveKeychain: /* csgo_brazilian.txt */"Clique em um chaveiro e arraste para reposicioná-lo na arma.",
+   ApplyKeychainNextPosition: /* csgo_brazilian.txt */"Próxima posição",
+@@ -172,7 +182,7 @@ export const brazilian = {
    HeaderCommunityLabel: "Comunidade",
    HeaderCraftCannotCraft: "Você não pode criar itens.",
    HeaderCraftInventoryFull: "Seu inventário está cheio.",
@@ -954,7 +1626,7 @@ index 3c95fb2..f7f8d0f 100644
    HeaderInventoryLabel: "Inventário",
    HeaderLoadoutLabel: /* csgo_brazilian.txt */"Equipamento",
    HeaderSettingsLabel: "Configurações",
-@@ -184,6 +184,7 @@ export const brazilian = {
+@@ -184,6 +194,7 @@ export const brazilian = {
    InspectUnboxingPayout: "{1} · Saldo {2}",
    InventoryApplyPatch: /* csgo_brazilian.txt */"Aplicar emblema",
    InventoryApplySticker: /* csgo_brazilian.txt */"Aplicar adesivo",
@@ -962,7 +1634,7 @@ index 3c95fb2..f7f8d0f 100644
    InventoryFilterAgents: /* csgo_brazilian.txt */"Agentes",
    InventoryFilterAll: /* csgo_brazilian.txt */"Todos",
    InventoryFilterAllEquipment: /* csgo_brazilian.txt */"Todos os equipamentos",
-@@ -505,7 +506,7 @@ export const brazilian = {
+@@ -505,7 +516,7 @@ export const brazilian = {
    SettingsGeneral: "Geral",
    SettingsHeader: "Configurações",
    SettingsHideFilters: "Ocultar Filtros",
@@ -971,7 +1643,7 @@ index 3c95fb2..f7f8d0f 100644
    SettingsHideNewLabel: "Ocultar indicador de \"Novo!\" ao criar um item",
    SettingsHideUnlockFeed: "Ocultar notificações de itens raros",
    SettingsInventory: /* csgo_brazilian.txt */"Inventário",
-@@ -533,6 +534,9 @@ export const brazilian = {
+@@ -533,6 +544,9 @@ export const brazilian = {
    StickerPickerRemoveConfirm: "Tem certeza de que deseja remover este adesivo?",
    StickerPickerSearchPlaceholder: "Procurar adesivo...",
    StickerScrapeLevel: /* csgo_brazilian.txt */"Nível de raspagem do adesivo",
@@ -982,10 +1654,27 @@ index 3c95fb2..f7f8d0f 100644
    SyncErrorDesc: "Não foi possível sincronizar as suas mudanças.",
    SyncErrorTitle: "Erro de sincronização",
 diff --git a/app/translations/english.ts b/app/translations/english.ts
-index 2a2845c..933c0b6 100644
+index 2a2845c..e0f0f8d 100644
 --- a/app/translations/english.ts
 +++ b/app/translations/english.ts
-@@ -175,7 +175,7 @@ export const english = {
+@@ -5,6 +5,16 @@
+ 
+ // prettier-ignore
+ export const english = {
++  AdminItems: "{1} items",
++  AdminLastSeen: "Last seen {1}",
++  AdminPassword: "Password",
++  AdminPlayers: "Players",
++  AdminSignIn: "Sign in",
++  AdminSignOut: "Sign out",
++  AdminTooManyAttempts: "Too many attempts. Wait a minute.",
++  AdminWrongPassword: "Wrong password.",
++  PlayersStripTitle: "Copy skins from",
++  InventoryItemCopyToMine: "Copy to my inventory",
+ 
+   APIPageHeader: "API for programmers",
+   ApplyKeychainHintMoveKeychain: /* csgo_english.txt */"Click and drag the keychain to move it on the weapon",
+@@ -175,7 +185,7 @@ export const english = {
    HeaderCommunityLabel: "Community",
    HeaderCraftCannotCraft: "You cannot craft.",
    HeaderCraftInventoryFull: "Your inventory is full.",
@@ -994,7 +1683,7 @@ index 2a2845c..933c0b6 100644
    HeaderInventoryLabel: "Inventory",
    HeaderLoadoutLabel: /* csgo_english.txt */"Loadout",
    HeaderSettingsLabel: "Settings",
-@@ -187,6 +187,7 @@ export const english = {
+@@ -187,6 +197,7 @@ export const english = {
    InspectUnboxingPayout: "{1} · Balance {2}",
    InventoryApplyPatch: /* csgo_english.txt */"Apply Patch",
    InventoryApplySticker: /* csgo_english.txt */"Apply Sticker",
@@ -1002,7 +1691,7 @@ index 2a2845c..933c0b6 100644
    InventoryFilterAgents: /* csgo_english.txt */"Agents",
    InventoryFilterAll: /* csgo_english.txt */"All",
    InventoryFilterAllEquipment: /* csgo_english.txt */"All Equipment",
-@@ -566,6 +567,9 @@ export const english = {
+@@ -566,6 +577,9 @@ export const english = {
    StickerPickerReorder: "Drag to reorder",
    StickerPickerSearchPlaceholder: "Search sticker...",
    StickerScrapeLevel: /* csgo_english.txt */"Sticker Scrape Level",
@@ -1013,10 +1702,27 @@ index 2a2845c..933c0b6 100644
    SyncErrorDesc: "An error occurred while syncing your changes.",
    SyncErrorTitle: "Sync Error",
 diff --git a/app/translations/portuguese.ts b/app/translations/portuguese.ts
-index 7e26099..1b24a5b 100644
+index 7e26099..24612a7 100644
 --- a/app/translations/portuguese.ts
 +++ b/app/translations/portuguese.ts
-@@ -172,7 +172,7 @@ export const portuguese = {
+@@ -8,6 +8,16 @@ import { english } from "./english";
+ // prettier-ignore
+ export const portuguese = {
+   ...english,
++  AdminItems: "{1} itens",
++  AdminLastSeen: "Visto em {1}",
++  AdminPassword: "Palavra-passe",
++  AdminPlayers: "Jogadores",
++  AdminSignIn: "Entrar",
++  AdminSignOut: "Sair",
++  AdminTooManyAttempts: "Demasiadas tentativas. Espera um minuto.",
++  AdminWrongPassword: "Palavra-passe incorreta.",
++  PlayersStripTitle: "Copia skins de",
++  InventoryItemCopyToMine: "Copiar para o meu inventário",
+   APIPageHeader: "API para programadores",
+   ApplyKeychainHintMoveKeychain: /* csgo_portuguese.txt */"Clica num amuleto e arrasta-o para o deslocares na arma",
+   ApplyKeychainNextPosition: /* csgo_portuguese.txt */"Posição seguinte",
+@@ -172,7 +182,7 @@ export const portuguese = {
    HeaderCommunityLabel: "Comunidade",
    HeaderCraftCannotCraft: "Não podes criar.",
    HeaderCraftInventoryFull: "O teu inventário está cheio.",
@@ -1025,7 +1731,7 @@ index 7e26099..1b24a5b 100644
    HeaderInventoryLabel: "Inventário",
    HeaderLoadoutLabel: /* csgo_portuguese.txt */"Equipamento",
    HeaderSettingsLabel: "Configurações",
-@@ -184,6 +184,7 @@ export const portuguese = {
+@@ -184,6 +194,7 @@ export const portuguese = {
    InspectUnboxingPayout: "{1} · Saldo {2}",
    InventoryApplyPatch: /* csgo_portuguese.txt */"Aplicar emblema",
    InventoryApplySticker: /* csgo_portuguese.txt */"Aplicar autocolante",
@@ -1033,7 +1739,7 @@ index 7e26099..1b24a5b 100644
    InventoryFilterAgents: /* csgo_portuguese.txt */"Agentes",
    InventoryFilterAll: /* csgo_portuguese.txt */"Todos",
    InventoryFilterAllEquipment: /* csgo_portuguese.txt */"Todo o equipamento",
-@@ -505,7 +506,7 @@ export const portuguese = {
+@@ -505,7 +516,7 @@ export const portuguese = {
    SettingsGeneral: "Geral",
    SettingsHeader: "Definições",
    SettingsHideFilters: "Ocultar filtros",
@@ -1042,7 +1748,7 @@ index 7e26099..1b24a5b 100644
    SettingsHideNewLabel: "Ocultar etiqueta \"Novo!\" ao criar um item",
    SettingsHideUnlockFeed: "Ocultar notificações de itens raros",
    SettingsInventory: /* csgo_portuguese.txt */"Inventário",
-@@ -533,6 +534,9 @@ export const portuguese = {
+@@ -533,6 +544,9 @@ export const portuguese = {
    StickerPickerRemoveConfirm: "Tens a certeza de que queres remover este autocolante?",
    StickerPickerSearchPlaceholder: "Procurar autocolante...",
    StickerScrapeLevel: /* csgo_portuguese.txt */"Nível de raspagem do autocolante",

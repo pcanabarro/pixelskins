@@ -55,7 +55,9 @@ services:
     image: *image
     pull_policy: never # built by "migrate"
     restart: unless-stopped
-    environment: *env
+    environment:
+      <<: *env
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     ports:
       # This machine only. On a VPS, put an HTTPS reverse proxy in front of it.
       - "127.0.0.1:${PORT:-3100}:3000"

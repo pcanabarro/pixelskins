@@ -4,8 +4,8 @@ The skins site for PixelLan servers: [Inventory Simulator](https://github.com/ia
 by Ian Lucas (MIT), self-hosted with our name, logo and look. It is not a fork: Docker builds a pinned upstream release plus
 
 - `theme/theme.css`: colors, font and layout, appended to the upstream stylesheet;
-- `patches/`: small source changes (weapon categories, the Skin Change button, the logo as "show everything", and default items
-  hidden by default once there is something in the inventory);
+- `patches/`: small source changes (weapon categories, the Skin Change button, the logo as "show everything", default
+  items hidden by default once there is something in the inventory, the admin page, and copying from a profile);
 - `rules.sql` and `brand/`: name, logo and site settings, written to the database.
 
 ## Run it locally
@@ -29,6 +29,12 @@ the app never overwrites it.
 No open ports on the router. Create a tunnel in the Cloudflare dashboard with a route to `http://web:3000`, then set
 `CLOUDFLARE_TUNNEL_TOKEN`, `COMPOSE_PROFILES=tunnel` and `PUBLIC_URL` (the `https://` address) in `.env` and run
 `docker compose up -d`.
+
+## Admin page and copying skins
+
+`/admin` lists every player with a link to their inventory. It needs `ADMIN_PASSWORD` in `.env` and answers 404 without it.
+On someone else's profile link (`/profiles/<steam id>`), click an item and choose "Copy to my inventory".
+Players who are signed in also see a strip of the other players above their inventory, linking to those profiles.
 
 ## Backup
 
