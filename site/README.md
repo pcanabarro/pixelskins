@@ -5,8 +5,9 @@ by Ian Lucas (MIT), self-hosted with our name, logo and look. It is not a fork: 
 
 - `theme/theme.css`: colors, font and layout, appended to the upstream stylesheet;
 - `patches/`: small source changes (weapon categories, the Skin Change button, the logo as "show everything", default
-  items hidden by default once there is something in the inventory, the admin page, copying from a profile, and the Doppler
-  phase in the skin picker);
+  items hidden by default once there is something in the inventory, an empty category showing only the "Add Skin" button,
+  the admin page, copying from a profile, the Doppler phase in the skin picker, "Craft & equip" equipping one-side items
+  without asking for a side, and the phone menu opening over the category bar);
 - `rules.sql` and `brand/`: name, logo and site settings, written to the database.
 
 ## Run it locally
