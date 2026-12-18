@@ -211,6 +211,18 @@ footer a { color: var(--px-orange); }
   .font-display.sticky.top-0 button.lg\:hidden { display: grid; place-items: center; min-width: 44px; min-height: 44px; margin: -6px -10px -6px 0; }
   .font-display.sticky.top-0 nav a[href] { min-height: 44px; font-size: 0.95rem; }
   .font-display.sticky.top-0 + * { margin-top: 1rem; }
+  /* Open menu: above the category bar, with the page dimmed behind it, and scrolling inside when taller
+     than the screen. The drop-shadow filter on this row makes it a stacking context painted before the
+     category bar (whose buttons are position: relative), so the row itself has to be lifted. */
+  .font-display.sticky.top-0 > .p-4 { position: relative; z-index: 1; }
+  .font-display.sticky.top-0 > .p-4 > .flex { position: relative; z-index: 2; }
+  .font-display.sticky.top-0 > .p-4 > .absolute > nav {
+    max-height: calc(100dvh - 5.5rem);
+    overflow-y: auto; overscroll-behavior: contain;
+    background: var(--px-surface);
+    border: 1px solid var(--px-border-strong);
+    box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.6);
+  }
   .px-sign-in { margin: 1rem 0.75rem; }
 }
 
