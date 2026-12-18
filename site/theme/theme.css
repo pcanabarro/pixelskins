@@ -412,12 +412,11 @@ a.px-add-card:is(:hover, :focus-visible) {
   display: block; font-size: .84rem; font-weight: 500; padding: .22rem .44rem;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-/* Doppler phase badge, over the skin image. */
-.px-picker-grid button > span { position: relative; }
+/* Doppler phase, a small orange line under the skin name. */
+.px-picker-phase, .px-editor-phase { color: var(--px-orange); }
+.px-picker-grid button { align-self: start; }
 .px-picker-phase {
-  position: absolute; top: .35rem; left: .35rem; max-width: calc(100% - .7rem);
-  padding: .08rem .4rem; background: #000b; border: 1px solid #fff3;
-  font-size: .72rem; line-height: 1.3; color: #f2f2f2;
+  display: block; margin-top: -.3rem; padding: 0 .44rem .22rem; font-size: .72rem;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .px-picker-grid[data-base=true] button { text-align: center; }

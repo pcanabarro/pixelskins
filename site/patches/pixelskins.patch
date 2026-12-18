@@ -2602,7 +2602,7 @@ index 7e26099..a2658d7 100644
    SyncErrorDesc: "Ocorreu um erro ao sincronizar as tuas alterações.",
    SyncErrorTitle: "Erro de sincronização",
 diff --git a/app/components/item-picker.tsx b/app/components/item-picker.tsx
-index 765296b..acd7a50 100644
+index 765296b..1bcdd27 100644
 --- a/app/components/item-picker.tsx
 +++ b/app/components/item-picker.tsx
 @@ -1,18 +1,98 @@
@@ -2704,9 +2704,9 @@ index 765296b..acd7a50 100644
 +                draggable={false}
 +                alt=""
 +              />
-+              {phase && <small className="px-picker-phase">{phase}</small>}
 +            </span>
 +            <strong>{label}</strong>
++            {phase && <small className="px-picker-phase">{phase}</small>}
 +          </button>
 +        );
 +      })}
@@ -3602,7 +3602,7 @@ new file mode 100644
 +  );
 +}
 diff --git a/app/components/item-editor-name.tsx b/app/components/item-editor-name.tsx
-index 8211d4e..d54b110 100644
+index 8211d4e..2b8609b 100644
 --- a/app/components/item-editor-name.tsx
 +++ b/app/components/item-editor-name.tsx
 @@ -21,6 +21,12 @@ export function ItemEditorName({ item }: { item: CS2EconomyItem }) {
@@ -3611,7 +3611,7 @@ index 8211d4e..d54b110 100644
        </div>
 +      {/* PixelSkins: shows which Doppler phase was picked. */}
 +      {item.isPaintable() && has(item.alternateName) && (
-+        <div className="-mt-1 text-sm text-neutral-200">
++        <div className="px-editor-phase -mt-1 text-sm">
 +          {item.alternateName}
 +        </div>
 +      )}
