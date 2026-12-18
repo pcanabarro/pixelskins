@@ -1299,7 +1299,7 @@ index 41adf75..2ab26e7 100644
  import { Presence } from "./presence";
  import { RemoveItemPatch } from "./remove-item-patch";
  import { RenameItem } from "./rename-item";
-@@ -53,11 +54,21 @@ import { RenamePet } from "./rename-pet";
+@@ -53,16 +54,26 @@ import { RenamePet } from "./rename-pet";
  import { RenameStorageUnit } from "./rename-storage-unit";
  import { ScrapeItemSticker } from "./scrape-item-sticker";
  import { SealItemSticker } from "./seal-item-sticker";
@@ -1321,7 +1321,23 @@ index 41adf75..2ab26e7 100644
  export function Inventory() {
    const translate = useTranslate();
    const sync = useSync();
-@@ -308,50 +319,68 @@ export function Inventory() {
+   const items = useInventoryItems();
+-  const { filterItems } = useInventoryFilter();
++  const { filterItems, search } = useInventoryFilter();
+   const { hideFilters } = usePreferences();
+   const [inventory, setInventory] = useInventory();
+   const [itemSelector, setItemSelector] = useItemSelector();
+@@ -299,6 +310,9 @@ export function Inventory() {
+     : hideFilters
+       ? items
+       : items.filter(filterItems);
++  /** PixelSkins: an empty category shows only the add button, instead of the empty "add" card. */
++  const isEmptyCategory =
++    !isSelectingAnItem && displayedItems.length === 0 && search.length === 0;
+ 
+   return (
+     <>
+@@ -308,52 +322,76 @@ export function Inventory() {
            onDismiss={dismissSelectItem}
          />
        ) : (
@@ -1331,7 +1347,7 @@ index 41adf75..2ab26e7 100644
 +          <InventoryLoadoutNotice />
 +          <div className="px-inventory-actions font-display">
 +            <PlayersStrip />
-+            <AddSkinLink />
++            {!isEmptyCategory && <AddSkinLink />}
 +          </div>
 +        </>
        )}
@@ -1377,63 +1393,73 @@ index 41adf75..2ab26e7 100644
 -                })}
 -          />
 -        )}
-+      <InventoryPageGrid
-+        items={
-+          isSelectingAnItem ? displayedItems : withAddSkinCard(displayedItems)
-+        }
-+        layoutKey="inventory"
-+      >
-+        {(item) =>
-+          "isAddSkinCard" in item ? (
-+            <AddSkinLink card />
-+          ) : (
-+            <InventoryItem
-+              {...item}
-+              {...(isSelectingAnItem
-+                ? {
-+                    clickSound: "inventory_item_select" as const,
-+                    disableContextMenu: true,
-+                    onClick: itemSelector?.readOnly
-+                      ? undefined
-+                      : handleSelectItem
-+                  }
-+                : {
-+                    onApplyPatch: handleApplyItemPatch,
-+                    onApplySticker: handleApplyItemSticker,
-+                    onAttachCharm: handleApplyItemKeychain,
-+                    onDepositToStorageUnit: handleDepositToStorageUnit,
-+                    onDetachCharm: handleDetachCharm,
-+                    onDetachCharmWithTool: handleDetachCharmWithTool,
-+                    onEdit: handleEdit,
-+                    onEquip: equip,
-+                    onExtractSticker: handleExtractItemSticker,
-+                    onInspectItem: handleInspectItem,
-+                    onInspectStorageUnit: handleInspectStorageUnit,
-+                    onRemove: handleRemove,
-+                    onRemovePatch: handleRemoveItemPatch,
-+                    onRename: handleRenameItem,
-+                    onRenamePet: handleRenamePet,
-+                    onRenameStorageUnit: handleRenameStorageUnit,
-+                    onRetrieveFromStorageUnit: handleRetrieveFromStorageUnit,
-+                    onScrapeSticker: handleScrapeItemSticker,
-+                    onSealSticker: handleSealItemSticker,
-+                    onSwapItemsStatTrak: handleSwapItemsStatTrak,
-+                    onUnequip: unequip,
-+                    onUnlockContainer: handleUnlockCase,
-+                    onUnsealGraffiti: handleUnsealGraffiti,
-+                    onUseItem: handleUnpackItem,
-+                    onViewInLoadout: viewInLoadout,
-+                    ownApplicableKeychains,
-+                    ownApplicablePatches,
-+                    ownApplicableStickers
-+                  })}
-+            />
-+          )
-+        }
-       </InventoryPageGrid>
-       {displayedItems.length === 0 && (
+-      </InventoryPageGrid>
+-      {displayedItems.length === 0 && (
++      {isEmptyCategory ? (
++        <div className="px-add-empty font-display">
++          <AddSkinLink />
++        </div>
++      ) : (
++        <InventoryPageGrid
++          items={
++            isSelectingAnItem ? displayedItems : withAddSkinCard(displayedItems)
++          }
++          layoutKey="inventory"
++        >
++          {(item) =>
++            "isAddSkinCard" in item ? (
++              <AddSkinLink card />
++            ) : (
++              <InventoryItem
++                {...item}
++                {...(isSelectingAnItem
++                  ? {
++                      clickSound: "inventory_item_select" as const,
++                      disableContextMenu: true,
++                      onClick: itemSelector?.readOnly
++                        ? undefined
++                        : handleSelectItem
++                    }
++                  : {
++                      onApplyPatch: handleApplyItemPatch,
++                      onApplySticker: handleApplyItemSticker,
++                      onAttachCharm: handleApplyItemKeychain,
++                      onDepositToStorageUnit: handleDepositToStorageUnit,
++                      onDetachCharm: handleDetachCharm,
++                      onDetachCharmWithTool: handleDetachCharmWithTool,
++                      onEdit: handleEdit,
++                      onEquip: equip,
++                      onExtractSticker: handleExtractItemSticker,
++                      onInspectItem: handleInspectItem,
++                      onInspectStorageUnit: handleInspectStorageUnit,
++                      onRemove: handleRemove,
++                      onRemovePatch: handleRemoveItemPatch,
++                      onRename: handleRenameItem,
++                      onRenamePet: handleRenamePet,
++                      onRenameStorageUnit: handleRenameStorageUnit,
++                      onRetrieveFromStorageUnit: handleRetrieveFromStorageUnit,
++                      onScrapeSticker: handleScrapeItemSticker,
++                      onSealSticker: handleSealItemSticker,
++                      onSwapItemsStatTrak: handleSwapItemsStatTrak,
++                      onUnequip: unequip,
++                      onUnlockContainer: handleUnlockCase,
++                      onUnsealGraffiti: handleUnsealGraffiti,
++                      onUseItem: handleUnpackItem,
++                      onViewInLoadout: viewInLoadout,
++                      ownApplicableKeychains,
++                      ownApplicablePatches,
++                      ownApplicableStickers
++                    })}
++              />
++            )
++          }
++        </InventoryPageGrid>
++      )}
++      {displayedItems.length === 0 && !isEmptyCategory && (
          <div className="m-auto flex justify-center select-none lg:w-5xl">
-@@ -361,6 +390,7 @@ export function Inventory() {
+           <div className="flex w-full items-center justify-center gap-2 bg-linear-to-r from-transparent via-black/30 to-transparent py-1">
+             <InfoIcon className="h-4" />
+@@ -361,6 +399,7 @@ export function Inventory() {
            </div>
          </div>
        )}
