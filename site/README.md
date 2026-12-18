@@ -35,6 +35,7 @@ No open ports on the router. Create a tunnel in the Cloudflare dashboard with a 
 `/admin` lists every player, with links to their inventory and Steam profile and a button to edit their skins. It needs `ADMIN_PASSWORD` in `.env` and answers 404 without it.
 On someone else's profile link (`/profiles/<steam id>`), click an item and choose "Copy to my inventory".
 Players who are signed in also see a strip of the other players above their inventory, linking to those profiles.
+On `/admin`, "Hide" takes a player out of that strip ("Copy skins from"); "Show" puts them back. Their profile link still works.
 
 ## Backup
 
