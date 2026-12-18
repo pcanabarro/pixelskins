@@ -5,6 +5,8 @@ ARG UPSTREAM_VERSION
 ADD https://github.com/ianlucas/cs2-inventory-simulator.git#${UPSTREAM_VERSION} /app
 WORKDIR /app
 COPY theme/*.ttf theme/DMMono-OFL.txt public/fonts/
+COPY theme/agent-*.png public/agents/
+COPY theme/mirage/ public/mirage/
 COPY theme/theme.css patches/*.patch /tmp/pixelskins/
 # A patch that no longer fits a new upstream release stops the build here.
 RUN apk add --no-cache patch && for p in /tmp/pixelskins/*.patch; do patch -p1 < "$p" || exit 1; done

@@ -181,6 +181,212 @@ index 0000000..fb81581
 +    </svg>
 +  );
 +}
+diff --git a/app/components/chicken-strip.tsx b/app/components/chicken-strip.tsx
+new file mode 100644
+index 0000000..b85c884
+--- /dev/null
++++ b/app/components/chicken-strip.tsx
+@@ -0,0 +1,37 @@
++import { useState } from "react";
++import { useTranslate } from "./app-context";
++
++const MOTION = "(prefers-reduced-motion: no-preference)";
++
++/** PixelSkins: the chickens from the PixelLan Host footer, walking over the Mirage floor. */
++export function ChickenStrip() {
++  const translate = useTranslate();
++  const [isPaused, setIsPaused] = useState(false);
++
++  return (
++    <figure className="px-chickens">
++      <picture>
++        <source
++          media={isPaused ? "not all" : MOTION}
++          srcSet="/mirage/mirage-galinhas.gif"
++        />
++        <img
++          alt=""
++          height={132}
++          src="/mirage/mirage-galinhas.png"
++          width={1920}
++        />
++      </picture>
++      <button
++        aria-label={translate(
++          isPaused ? "ChickensPlayLabel" : "ChickensPauseLabel"
++        )}
++        className="px-chickens-control"
++        onClick={() => setIsPaused(!isPaused)}
++        type="button"
++      >
++        {translate(isPaused ? "ChickensPlay" : "ChickensPause")}
++      </button>
++    </figure>
++  );
++}
+diff --git a/app/components/craft-full-inventory.test.tsx b/app/components/craft-full-inventory.test.tsx
+index 958f419..9112006 100644
+--- a/app/components/craft-full-inventory.test.tsx
++++ b/app/components/craft-full-inventory.test.tsx
+@@ -19,6 +19,8 @@ const rules = {
+   craftHideModel: [] as string[],
+   craftHideType: [] as string[],
+   craftMaxQuantity: 0,
++  inventoryItemEquipHideModel: [] as string[],
++  inventoryItemEquipHideType: [] as string[],
+   inventoryMaxItems: 1
+ };
+ 
+@@ -56,11 +58,23 @@ describe.each([
+   test("enables the craft button when the inventory has room", () => {
+     render();
+     expect(ensure(findButton("EditorCraft")).disabled).toBe(false);
++    expect(ensure(findButton("EditorCraftAndEquip")).disabled).toBe(false);
+   });
+ 
+   test("disables the craft button when the inventory is full", () => {
+     inventory.add({ id: item.id });
+     render();
+     expect(ensure(findButton("EditorCraft")).disabled).toBe(true);
++    expect(ensure(findButton("EditorCraftAndEquip")).disabled).toBe(true);
++  });
++
++  test("hides craft & equip for items that cannot be equipped", () => {
++    const sticker = ensure(
++      CS2Economy.itemsAsArray.find((item) => item.isSticker())
++    );
++    view.render(
++      <Component item={sticker} onClose={vi.fn()} onSubmit={vi.fn()} />
++    );
++    expect(findButton("EditorCraftAndEquip")).toBeUndefined();
+   });
+ });
+diff --git a/app/components/craft-new.tsx b/app/components/craft-new.tsx
+index aa76c8d..ac62c83 100644
+--- a/app/components/craft-new.tsx
++++ b/app/components/craft-new.tsx
+@@ -8,6 +8,7 @@ import { useState } from "react";
+ import { toArrayIf } from "~/shared/misc";
+ import { useInventory, useRules, useTranslate } from "./app-context";
+ import { useCraftItemFilter } from "./hooks/use-item-hide-filters";
++import { useIsCraftEquippable } from "./hooks/use-is-craft-equippable";
+ import { EditorActions } from "./editor-actions";
+ import { ItemEditor, ItemEditorAttributes } from "./item-editor";
+ import { ModalButton } from "./modal-button";
+@@ -19,7 +20,7 @@ export function CraftNew({
+ }: {
+   item: CS2EconomyItem;
+   onClose: () => void;
+-  onSubmit: (attributes: ItemEditorAttributes) => void;
++  onSubmit: (attributes: ItemEditorAttributes, equip?: boolean) => void;
+ }) {
+   const translate = useTranslate();
+   const {
+@@ -53,6 +54,7 @@ export function CraftNew({
+   const [attributes, setAttributes] = useState<ItemEditorAttributes>();
+   const filterStickerOrPatch = useCraftItemFilter({ attachment: true });
+   const isItemCraftable = useCraftItemFilter();
++  const isEquippable = useIsCraftEquippable(item);
+ 
+   const inventoryMaxQuantity = inventoryMaxItems - inventory.size();
+   const maxQuantity = Math.min(
+@@ -90,12 +92,15 @@ export function CraftNew({
+   const isHideKeychains =
+     !craftAllowKeychains || craftHideType.includes(CS2ItemType.Keychain);
+ 
+-  function handleSubmit() {
++  function handleSubmit(equip = false) {
+     if (attributes !== undefined) {
+-      onSubmit(attributes);
++      onSubmit(attributes, equip);
+     }
+   }
+ 
++  const isSubmitDisabled =
++    attributes === undefined || !isItemCraftable(item) || inventory.isFull();
++
+   return (
+     <>
+       <ItemEditor
+@@ -134,14 +139,18 @@ export function CraftNew({
+         />
+         <ModalButton
+           children={translate("EditorCraft")}
+-          disabled={
+-            attributes === undefined ||
+-            !isItemCraftable(item) ||
+-            inventory.isFull()
+-          }
+-          onClick={handleSubmit}
+-          variant="primary"
++          disabled={isSubmitDisabled}
++          onClick={() => handleSubmit()}
++          variant={isEquippable ? "secondary" : "primary"}
+         />
++        {isEquippable && (
++          <ModalButton
++            children={translate("EditorCraftAndEquip")}
++            disabled={isSubmitDisabled}
++            onClick={() => handleSubmit(true)}
++            variant="primary"
++          />
++        )}
+       </EditorActions>
+     </>
+   );
+diff --git a/app/components/craft-view.tsx b/app/components/craft-view.tsx
+index 9365f3b..77cfc16 100644
+--- a/app/components/craft-view.tsx
++++ b/app/components/craft-view.tsx
+@@ -7,6 +7,7 @@ import { CS2EconomyItem, CS2InventoryItem } from "@ianlucas/cs2-lib";
+ import { useState } from "react";
+ import { useInventory, useTranslate } from "./app-context";
+ import { useCraftItemFilter } from "./hooks/use-item-hide-filters";
++import { useIsCraftEquippable } from "./hooks/use-is-craft-equippable";
+ import { ItemEditor, ItemEditorAttributes } from "./item-editor";
+ import { ModalButton } from "./modal-button";
+ 
+@@ -17,16 +18,17 @@ export function CraftView({
+ }: {
+   item: CS2InventoryItem | CS2EconomyItem;
+   onClose: () => void;
+-  onSubmit: (attributes: ItemEditorAttributes) => void;
++  onSubmit: (attributes: ItemEditorAttributes, equip?: boolean) => void;
+ }) {
+   const translate = useTranslate();
+   const [inventory] = useInventory();
+   const [attributes, setAttributes] = useState<ItemEditorAttributes>();
+   const isItemCraftable = useCraftItemFilter();
++  const isEquippable = useIsCraftEquippable(item);
+ 
+-  function handleSubmit() {
++  function handleSubmit(equip = false) {
+     if (attributes !== undefined) {
+-      onSubmit(attributes);
++      onSubmit(attributes, equip);
+     }
+   }
+ 
+@@ -47,9 +49,17 @@ export function CraftView({
+         <ModalButton
+           children={translate("EditorCraft")}
+           disabled={!isItemCraftable(item) || inventory.isFull()}
+-          onClick={handleSubmit}
+-          variant="primary"
++          onClick={() => handleSubmit()}
++          variant={isEquippable ? "secondary" : "primary"}
+         />
++        {isEquippable && (
++          <ModalButton
++            children={translate("EditorCraftAndEquip")}
++            disabled={!isItemCraftable(item) || inventory.isFull()}
++            onClick={() => handleSubmit(true)}
++            variant="primary"
++          />
++        )}
+       </div>
+     </>
+   );
 diff --git a/app/components/default-items-toggle.tsx b/app/components/default-items-toggle.tsx
 new file mode 100644
 index 0000000..ba515ae
@@ -246,6 +452,26 @@ index 0000000..ba515ae
 +    </ButtonWithTooltip>
 +  );
 +}
+diff --git a/app/components/footer.tsx b/app/components/footer.tsx
+index ceb93b2..53636ad 100644
+--- a/app/components/footer.tsx
++++ b/app/components/footer.tsx
+@@ -7,6 +7,7 @@ import { ClientOnly } from "remix-utils/client-only";
+ import { DEFAULT_APP_FOOTER_NAME } from "~/app-defaults";
+ import { isOurHostname } from "~/shared/misc";
+ import { useRules } from "./app-context";
++import { ChickenStrip } from "./chicken-strip";
+ 
+ export function Footer() {
+   const { appFooterName } = useRules();
+@@ -62,6 +63,7 @@ export function Footer() {
+           )
+         }
+       />
++      <ChickenStrip />
+     </footer>
+   );
+ }
 diff --git a/app/components/header.tsx b/app/components/header.tsx
 index 7eefa5e..c91a123 100644
 --- a/app/components/header.tsx
@@ -555,6 +781,27 @@ index f859269..067081b 100644
      setSearch,
      setSorter,
      sorter,
+diff --git a/app/components/hooks/use-is-craft-equippable.ts b/app/components/hooks/use-is-craft-equippable.ts
+new file mode 100644
+index 0000000..c1846f3
+--- /dev/null
++++ b/app/components/hooks/use-is-craft-equippable.ts
+@@ -0,0 +1,15 @@
++import { CS2_INVENTORY_EQUIPPABLE_ITEMS, CS2EconomyItem } from "@ianlucas/cs2-lib";
++import { useRules } from "~/components/app-context";
++
++// PixelSkins: whether "Craft & equip" makes sense for this item, with the same
++// rules as the inventory's equip menu.
++export function useIsCraftEquippable(item: CS2EconomyItem) {
++  const { inventoryItemEquipHideModel, inventoryItemEquipHideType } =
++    useRules();
++  return (
++    CS2_INVENTORY_EQUIPPABLE_ITEMS.includes(item.type) &&
++    (item.modelKey === undefined ||
++      !inventoryItemEquipHideModel.includes(item.modelKey)) &&
++    !inventoryItemEquipHideType.includes(item.type)
++  );
++}
 diff --git a/app/components/hooks/use-item-picker-state.ts b/app/components/hooks/use-item-picker-state.ts
 index 9f40b32..b90a5cc 100644
 --- a/app/components/hooks/use-item-picker-state.ts
@@ -1465,6 +1712,76 @@ index 0000000..5d60bcd
 +    </main>
 +  );
 +}
+diff --git a/app/routes/craft._index.tsx b/app/routes/craft._index.tsx
+index c208db1..2263924 100644
+--- a/app/routes/craft._index.tsx
++++ b/app/routes/craft._index.tsx
+@@ -10,6 +10,7 @@ import { useState } from "react";
+ import { data, redirect, useLoaderData, useNavigate } from "react-router";
+ import { z } from "zod";
+ import {
++  useEquippedInventory,
+   useInventory,
+   useRules,
+   useTranslate,
+@@ -25,6 +26,7 @@ import {
+   CraftMorphTitles,
+   useCraftMorph
+ } from "~/components/craft-morph";
++import { useEquipItem } from "~/components/hooks/use-equip-item";
+ import { useIsDesktop } from "~/components/hooks/use-is-desktop";
+ import { useLockScroll } from "~/components/hooks/use-lock-scroll";
+ import { useSync } from "~/components/hooks/use-sync";
+@@ -93,6 +95,8 @@ export default function Craft() {
+   const user = useUser();
+ 
+   const { craftAllowImportInspectLink } = useRules();
++  const { equip } = useEquipItem();
++  const equippedInventory = useEquippedInventory();
+   const [inventory, setInventory] = useInventory();
+   const [isSubmitting, setIsSubmitting] = useState(false);
+   const [isImportFromInspectLink, setIsImportFromInspectLink] = useState(false);
+@@ -108,7 +112,10 @@ export default function Craft() {
+ 
+   useLockScroll();
+ 
+-  function handleSubmit({ quantity, ...attributes }: ItemEditorAttributes) {
++  function handleSubmit(
++    { quantity, ...attributes }: ItemEditorAttributes,
++    equipAfter = false
++  ) {
+     if (
+       isSubmitting ||
+       item === undefined ||
+@@ -137,13 +144,28 @@ export default function Craft() {
+       statTrak: attributes.statTrak ? (0 as const) : undefined
+     } satisfies CS2BaseInventoryItem;
+ 
++    let newUid: number | undefined;
+     range(isItemCountable(item) ? quantity : 1).forEach(() => {
++      const uids = new Set(inventory.getAll().map(({ uid }) => uid));
+       setInventory(inventory.add(inventoryItem));
+       sync({
+         type: SyncAction.Add,
+         item: inventoryItem
+       });
++      newUid = inventory.getAll().find(({ uid }) => !uids.has(uid))?.uid;
+     });
++    // PixelSkins: "Craft & equip". The inventory changes in place, so the new
++    // item can be equipped right away, on every team it can go to.
++    if (equipAfter && newUid !== undefined) {
++      const uid = newUid;
++      for (const { isEquipped, team } of equippedInventory.getEquipOptions(
++        inventory.get(uid)
++      )) {
++        if (!isEquipped) {
++          equip(uid, team);
++        }
++      }
++    }
+     return navigate("/", { preventScrollReset: true });
+   }
+ 
 diff --git a/app/shared/inventory-filters.ts b/app/shared/inventory-filters.ts
 index 2b1eeca..011a561 100644
 --- a/app/shared/inventory-filters.ts
@@ -1597,7 +1914,7 @@ index 2b1eeca..011a561 100644
    { value: "equipped", label: "Equipped" as const },
    { value: "newest", label: "Newest" as const },
 diff --git a/app/translations/brazilian.ts b/app/translations/brazilian.ts
-index 3c95fb2..d2c09ce 100644
+index 3c95fb2..6d8a589 100644
 --- a/app/translations/brazilian.ts
 +++ b/app/translations/brazilian.ts
 @@ -8,6 +8,16 @@ import { english } from "./english";
@@ -1617,7 +1934,19 @@ index 3c95fb2..d2c09ce 100644
    APIPageHeader: "API para programadores",
    ApplyKeychainHintMoveKeychain: /* csgo_brazilian.txt */"Clique em um chaveiro e arraste para reposicioná-lo na arma.",
    ApplyKeychainNextPosition: /* csgo_brazilian.txt */"Próxima posição",
-@@ -172,7 +182,7 @@ export const brazilian = {
+@@ -104,6 +114,11 @@ export const brazilian = {
+   EditorCancel: /* csgo_brazilian.txt */"Cancelar",
+   EditorCopiedToClipboard: "Copiado",
+   EditorCraft: "Criar",
++  EditorCraftAndEquip: "Criar e equipar",
++  ChickensPause: "Pausar",
++  ChickensPlay: "Animar",
++  ChickensPauseLabel: "Pausar animação das galinhas",
++  ChickensPlayLabel: "Animar as galinhas",
+   EditorHighlight: /* csgo_brazilian.txt */"Destaque",
+   EditorHighlightPlaceholder: "Procurar destaque...",
+   EditorKeychainEdit: /* csgo_brazilian.txt */"Editar",
+@@ -172,7 +187,7 @@ export const brazilian = {
    HeaderCommunityLabel: "Comunidade",
    HeaderCraftCannotCraft: "Você não pode criar itens.",
    HeaderCraftInventoryFull: "Seu inventário está cheio.",
@@ -1626,7 +1955,7 @@ index 3c95fb2..d2c09ce 100644
    HeaderInventoryLabel: "Inventário",
    HeaderLoadoutLabel: /* csgo_brazilian.txt */"Equipamento",
    HeaderSettingsLabel: "Configurações",
-@@ -184,6 +194,7 @@ export const brazilian = {
+@@ -184,6 +199,7 @@ export const brazilian = {
    InspectUnboxingPayout: "{1} · Saldo {2}",
    InventoryApplyPatch: /* csgo_brazilian.txt */"Aplicar emblema",
    InventoryApplySticker: /* csgo_brazilian.txt */"Aplicar adesivo",
@@ -1634,7 +1963,7 @@ index 3c95fb2..d2c09ce 100644
    InventoryFilterAgents: /* csgo_brazilian.txt */"Agentes",
    InventoryFilterAll: /* csgo_brazilian.txt */"Todos",
    InventoryFilterAllEquipment: /* csgo_brazilian.txt */"Todos os equipamentos",
-@@ -505,7 +516,7 @@ export const brazilian = {
+@@ -505,7 +521,7 @@ export const brazilian = {
    SettingsGeneral: "Geral",
    SettingsHeader: "Configurações",
    SettingsHideFilters: "Ocultar Filtros",
@@ -1643,7 +1972,7 @@ index 3c95fb2..d2c09ce 100644
    SettingsHideNewLabel: "Ocultar indicador de \"Novo!\" ao criar um item",
    SettingsHideUnlockFeed: "Ocultar notificações de itens raros",
    SettingsInventory: /* csgo_brazilian.txt */"Inventário",
-@@ -533,6 +544,9 @@ export const brazilian = {
+@@ -533,6 +549,9 @@ export const brazilian = {
    StickerPickerRemoveConfirm: "Tem certeza de que deseja remover este adesivo?",
    StickerPickerSearchPlaceholder: "Procurar adesivo...",
    StickerScrapeLevel: /* csgo_brazilian.txt */"Nível de raspagem do adesivo",
@@ -1654,7 +1983,7 @@ index 3c95fb2..d2c09ce 100644
    SyncErrorDesc: "Não foi possível sincronizar as suas mudanças.",
    SyncErrorTitle: "Erro de sincronização",
 diff --git a/app/translations/english.ts b/app/translations/english.ts
-index 2a2845c..e0f0f8d 100644
+index 2a2845c..b88de32 100644
 --- a/app/translations/english.ts
 +++ b/app/translations/english.ts
 @@ -5,6 +5,16 @@
@@ -1674,7 +2003,19 @@ index 2a2845c..e0f0f8d 100644
  
    APIPageHeader: "API for programmers",
    ApplyKeychainHintMoveKeychain: /* csgo_english.txt */"Click and drag the keychain to move it on the weapon",
-@@ -175,7 +185,7 @@ export const english = {
+@@ -105,6 +115,11 @@ export const english = {
+   EditorCancel: /* csgo_english.txt */"Cancel",
+   EditorCopiedToClipboard: "Copied to the clipboard",
+   EditorCraft: "Craft",
++  EditorCraftAndEquip: "Craft & equip",
++  ChickensPause: "Pause",
++  ChickensPlay: "Play",
++  ChickensPauseLabel: "Pause chicken animation",
++  ChickensPlayLabel: "Play chicken animation",
+   EditorHighlight: /* csgo_english.txt */"Highlight",
+   EditorHighlightPlaceholder: "Search highlight...",
+   EditorKeychainEdit: /* csgo_english.txt */"Edit",
+@@ -175,7 +190,7 @@ export const english = {
    HeaderCommunityLabel: "Community",
    HeaderCraftCannotCraft: "You cannot craft.",
    HeaderCraftInventoryFull: "Your inventory is full.",
@@ -1683,7 +2024,7 @@ index 2a2845c..e0f0f8d 100644
    HeaderInventoryLabel: "Inventory",
    HeaderLoadoutLabel: /* csgo_english.txt */"Loadout",
    HeaderSettingsLabel: "Settings",
-@@ -187,6 +197,7 @@ export const english = {
+@@ -187,6 +202,7 @@ export const english = {
    InspectUnboxingPayout: "{1} · Balance {2}",
    InventoryApplyPatch: /* csgo_english.txt */"Apply Patch",
    InventoryApplySticker: /* csgo_english.txt */"Apply Sticker",
@@ -1691,7 +2032,7 @@ index 2a2845c..e0f0f8d 100644
    InventoryFilterAgents: /* csgo_english.txt */"Agents",
    InventoryFilterAll: /* csgo_english.txt */"All",
    InventoryFilterAllEquipment: /* csgo_english.txt */"All Equipment",
-@@ -566,6 +577,9 @@ export const english = {
+@@ -566,6 +582,9 @@ export const english = {
    StickerPickerReorder: "Drag to reorder",
    StickerPickerSearchPlaceholder: "Search sticker...",
    StickerScrapeLevel: /* csgo_english.txt */"Sticker Scrape Level",
@@ -1702,7 +2043,7 @@ index 2a2845c..e0f0f8d 100644
    SyncErrorDesc: "An error occurred while syncing your changes.",
    SyncErrorTitle: "Sync Error",
 diff --git a/app/translations/portuguese.ts b/app/translations/portuguese.ts
-index 7e26099..24612a7 100644
+index 7e26099..13e032a 100644
 --- a/app/translations/portuguese.ts
 +++ b/app/translations/portuguese.ts
 @@ -8,6 +8,16 @@ import { english } from "./english";
@@ -1722,7 +2063,19 @@ index 7e26099..24612a7 100644
    APIPageHeader: "API para programadores",
    ApplyKeychainHintMoveKeychain: /* csgo_portuguese.txt */"Clica num amuleto e arrasta-o para o deslocares na arma",
    ApplyKeychainNextPosition: /* csgo_portuguese.txt */"Posição seguinte",
-@@ -172,7 +182,7 @@ export const portuguese = {
+@@ -104,6 +114,11 @@ export const portuguese = {
+   EditorCancel: /* csgo_portuguese.txt */"Cancelar",
+   EditorCopiedToClipboard: "Copiado para a área de transferência",
+   EditorCraft: "Criar",
++  EditorCraftAndEquip: "Criar e equipar",
++  ChickensPause: "Pausar",
++  ChickensPlay: "Animar",
++  ChickensPauseLabel: "Pausar animação das galinhas",
++  ChickensPlayLabel: "Animar as galinhas",
+   EditorHighlight: /* csgo_portuguese.txt */"Destaque",
+   EditorHighlightPlaceholder: "Procurar destaque...",
+   EditorKeychainEdit: /* csgo_portuguese.txt */"Editar",
+@@ -172,7 +187,7 @@ export const portuguese = {
    HeaderCommunityLabel: "Comunidade",
    HeaderCraftCannotCraft: "Não podes criar.",
    HeaderCraftInventoryFull: "O teu inventário está cheio.",
@@ -1731,7 +2084,7 @@ index 7e26099..24612a7 100644
    HeaderInventoryLabel: "Inventário",
    HeaderLoadoutLabel: /* csgo_portuguese.txt */"Equipamento",
    HeaderSettingsLabel: "Configurações",
-@@ -184,6 +194,7 @@ export const portuguese = {
+@@ -184,6 +199,7 @@ export const portuguese = {
    InspectUnboxingPayout: "{1} · Saldo {2}",
    InventoryApplyPatch: /* csgo_portuguese.txt */"Aplicar emblema",
    InventoryApplySticker: /* csgo_portuguese.txt */"Aplicar autocolante",
@@ -1739,7 +2092,7 @@ index 7e26099..24612a7 100644
    InventoryFilterAgents: /* csgo_portuguese.txt */"Agentes",
    InventoryFilterAll: /* csgo_portuguese.txt */"Todos",
    InventoryFilterAllEquipment: /* csgo_portuguese.txt */"Todo o equipamento",
-@@ -505,7 +516,7 @@ export const portuguese = {
+@@ -505,7 +521,7 @@ export const portuguese = {
    SettingsGeneral: "Geral",
    SettingsHeader: "Definições",
    SettingsHideFilters: "Ocultar filtros",
@@ -1748,7 +2101,7 @@ index 7e26099..24612a7 100644
    SettingsHideNewLabel: "Ocultar etiqueta \"Novo!\" ao criar um item",
    SettingsHideUnlockFeed: "Ocultar notificações de itens raros",
    SettingsInventory: /* csgo_portuguese.txt */"Inventário",
-@@ -533,6 +544,9 @@ export const portuguese = {
+@@ -533,6 +549,9 @@ export const portuguese = {
    StickerPickerRemoveConfirm: "Tens a certeza de que queres remover este autocolante?",
    StickerPickerSearchPlaceholder: "Procurar autocolante...",
    StickerScrapeLevel: /* csgo_portuguese.txt */"Nível de raspagem do autocolante",
