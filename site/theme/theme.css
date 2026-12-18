@@ -334,6 +334,8 @@ a.px-add-card:is(:hover, :focus-visible) {
   border-color: var(--px-orange); color: var(--px-orange); background: rgb(255 128 59 / 8%);
 }
 .px-add-card[aria-disabled] { opacity: .5; cursor: not-allowed; }
+.px-add-empty { display: flex; justify-content: center; margin: 4rem auto; }
+.px-add-empty .px-add-skin { margin: 0; padding: .85rem 1.8rem; font-size: 1.05rem; }
 
 /* Add Skin */
 .fixed:has(> .px-picker-modal) { background: rgb(0 0 0 / .58); }
