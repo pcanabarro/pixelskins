@@ -860,7 +860,7 @@ index 0000000..c1846f3
 +  );
 +}
 diff --git a/app/components/hooks/use-item-picker-state.ts b/app/components/hooks/use-item-picker-state.ts
-index 9f40b32..239b9d2 100644
+index 9f40b32..c08d58d 100644
 --- a/app/components/hooks/use-item-picker-state.ts
 +++ b/app/components/hooks/use-item-picker-state.ts
 @@ -4,7 +4,10 @@
@@ -875,7 +875,7 @@ index 9f40b32..239b9d2 100644
  import { isNewItem } from "~/shared/economy";
  import {
    ECONOMY_ITEM_FILTERS,
-@@ -13,11 +16,16 @@ import {
+@@ -13,11 +16,33 @@ import {
    getBaseItems,
    getPaidItems
  } from "~/shared/economy-filters";
@@ -889,10 +889,27 @@ index 9f40b32..239b9d2 100644
 +  return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 +}
 +
++// PixelSkins: Doppler finishes share one name, so they are ordered by phase.
++const PHASES = [
++  "Phase 1",
++  "Phase 2",
++  "Phase 3",
++  "Phase 4",
++  "Ruby",
++  "Sapphire",
++  "Black Pearl",
++  "Emerald"
++];
++
++function phaseRank({ alternateName }: CS2EconomyItem) {
++  const index = PHASES.indexOf(alternateName ?? "");
++  return index < 0 ? PHASES.length : index;
++}
++
  export type ItemPickerState = ReturnType<typeof useItemPickerState>;
  
  export function useItemPickerState({
-@@ -39,12 +47,33 @@ export function useItemPickerState({
+@@ -39,12 +64,33 @@ export function useItemPickerState({
        return categoryFilter(filter);
      });
    }, []);
@@ -928,7 +945,7 @@ index 9f40b32..239b9d2 100644
    function reset() {
      setQuery("");
      setModel(undefined);
-@@ -60,7 +89,7 @@ export function useItemPickerState({
+@@ -60,7 +106,7 @@ export function useItemPickerState({
        return onPickItem(item, image);
      }
      setQuery("");
@@ -937,7 +954,7 @@ index 9f40b32..239b9d2 100644
    };
  
    function filterItem(item: CS2EconomyItem) {
-@@ -71,18 +100,13 @@ export function useItemPickerState({
+@@ -71,18 +117,13 @@ export function useItemPickerState({
      if (item.isDefault && item.isKeychain()) {
        return false;
      }
@@ -961,7 +978,7 @@ index 9f40b32..239b9d2 100644
    }
  
    const items = useMemo(() => {
-@@ -91,20 +115,41 @@ export function useItemPickerState({
+@@ -91,20 +132,43 @@ export function useItemPickerState({
        items = newItems.filter(filterItem);
      } else {
        items = (
@@ -976,6 +993,8 @@ index 9f40b32..239b9d2 100644
 +
        items = items.filter(isItemCraftable);
      }
+-    return items.sort((a, b) => a.name.localeCompare(b.name));
+-  }, [filter, model, query]);
 +    if (filter.label === "Knife" && !model) {
 +      const preferred = [
 +        "bayonet",
@@ -995,8 +1014,9 @@ index 9f40b32..239b9d2 100644
 +        (a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)
 +      );
 +    }
-     return items.sort((a, b) => a.name.localeCompare(b.name));
--  }, [filter, model, query]);
++    return items.sort(
++      (a, b) => a.name.localeCompare(b.name) || phaseRank(a) - phaseRank(b)
++    );
 +  }, [filter, model, query, english, isItemCraftable, newItems]);
  
    const ignoreRarityColor = model === undefined && filter.hasModel;
@@ -1279,7 +1299,7 @@ index 41adf75..2ab26e7 100644
  import { Presence } from "./presence";
  import { RemoveItemPatch } from "./remove-item-patch";
  import { RenameItem } from "./rename-item";
-@@ -53,11 +54,21 @@ import { RenamePet } from "./rename-pet";
+@@ -53,16 +54,26 @@ import { RenamePet } from "./rename-pet";
  import { RenameStorageUnit } from "./rename-storage-unit";
  import { ScrapeItemSticker } from "./scrape-item-sticker";
  import { SealItemSticker } from "./seal-item-sticker";
@@ -1301,7 +1321,23 @@ index 41adf75..2ab26e7 100644
  export function Inventory() {
    const translate = useTranslate();
    const sync = useSync();
-@@ -308,50 +319,68 @@ export function Inventory() {
+   const items = useInventoryItems();
+-  const { filterItems } = useInventoryFilter();
++  const { filterItems, search } = useInventoryFilter();
+   const { hideFilters } = usePreferences();
+   const [inventory, setInventory] = useInventory();
+   const [itemSelector, setItemSelector] = useItemSelector();
+@@ -299,6 +310,9 @@ export function Inventory() {
+     : hideFilters
+       ? items
+       : items.filter(filterItems);
++  /** PixelSkins: an empty category shows only the add button, instead of the empty "add" card. */
++  const isEmptyCategory =
++    !isSelectingAnItem && displayedItems.length === 0 && search.length === 0;
+ 
+   return (
+     <>
+@@ -308,52 +322,76 @@ export function Inventory() {
            onDismiss={dismissSelectItem}
          />
        ) : (
@@ -1311,7 +1347,7 @@ index 41adf75..2ab26e7 100644
 +          <InventoryLoadoutNotice />
 +          <div className="px-inventory-actions font-display">
 +            <PlayersStrip />
-+            <AddSkinLink />
++            {!isEmptyCategory && <AddSkinLink />}
 +          </div>
 +        </>
        )}
@@ -1357,63 +1393,73 @@ index 41adf75..2ab26e7 100644
 -                })}
 -          />
 -        )}
-+      <InventoryPageGrid
-+        items={
-+          isSelectingAnItem ? displayedItems : withAddSkinCard(displayedItems)
-+        }
-+        layoutKey="inventory"
-+      >
-+        {(item) =>
-+          "isAddSkinCard" in item ? (
-+            <AddSkinLink card />
-+          ) : (
-+            <InventoryItem
-+              {...item}
-+              {...(isSelectingAnItem
-+                ? {
-+                    clickSound: "inventory_item_select" as const,
-+                    disableContextMenu: true,
-+                    onClick: itemSelector?.readOnly
-+                      ? undefined
-+                      : handleSelectItem
-+                  }
-+                : {
-+                    onApplyPatch: handleApplyItemPatch,
-+                    onApplySticker: handleApplyItemSticker,
-+                    onAttachCharm: handleApplyItemKeychain,
-+                    onDepositToStorageUnit: handleDepositToStorageUnit,
-+                    onDetachCharm: handleDetachCharm,
-+                    onDetachCharmWithTool: handleDetachCharmWithTool,
-+                    onEdit: handleEdit,
-+                    onEquip: equip,
-+                    onExtractSticker: handleExtractItemSticker,
-+                    onInspectItem: handleInspectItem,
-+                    onInspectStorageUnit: handleInspectStorageUnit,
-+                    onRemove: handleRemove,
-+                    onRemovePatch: handleRemoveItemPatch,
-+                    onRename: handleRenameItem,
-+                    onRenamePet: handleRenamePet,
-+                    onRenameStorageUnit: handleRenameStorageUnit,
-+                    onRetrieveFromStorageUnit: handleRetrieveFromStorageUnit,
-+                    onScrapeSticker: handleScrapeItemSticker,
-+                    onSealSticker: handleSealItemSticker,
-+                    onSwapItemsStatTrak: handleSwapItemsStatTrak,
-+                    onUnequip: unequip,
-+                    onUnlockContainer: handleUnlockCase,
-+                    onUnsealGraffiti: handleUnsealGraffiti,
-+                    onUseItem: handleUnpackItem,
-+                    onViewInLoadout: viewInLoadout,
-+                    ownApplicableKeychains,
-+                    ownApplicablePatches,
-+                    ownApplicableStickers
-+                  })}
-+            />
-+          )
-+        }
-       </InventoryPageGrid>
-       {displayedItems.length === 0 && (
+-      </InventoryPageGrid>
+-      {displayedItems.length === 0 && (
++      {isEmptyCategory ? (
++        <div className="px-add-empty font-display">
++          <AddSkinLink />
++        </div>
++      ) : (
++        <InventoryPageGrid
++          items={
++            isSelectingAnItem ? displayedItems : withAddSkinCard(displayedItems)
++          }
++          layoutKey="inventory"
++        >
++          {(item) =>
++            "isAddSkinCard" in item ? (
++              <AddSkinLink card />
++            ) : (
++              <InventoryItem
++                {...item}
++                {...(isSelectingAnItem
++                  ? {
++                      clickSound: "inventory_item_select" as const,
++                      disableContextMenu: true,
++                      onClick: itemSelector?.readOnly
++                        ? undefined
++                        : handleSelectItem
++                    }
++                  : {
++                      onApplyPatch: handleApplyItemPatch,
++                      onApplySticker: handleApplyItemSticker,
++                      onAttachCharm: handleApplyItemKeychain,
++                      onDepositToStorageUnit: handleDepositToStorageUnit,
++                      onDetachCharm: handleDetachCharm,
++                      onDetachCharmWithTool: handleDetachCharmWithTool,
++                      onEdit: handleEdit,
++                      onEquip: equip,
++                      onExtractSticker: handleExtractItemSticker,
++                      onInspectItem: handleInspectItem,
++                      onInspectStorageUnit: handleInspectStorageUnit,
++                      onRemove: handleRemove,
++                      onRemovePatch: handleRemoveItemPatch,
++                      onRename: handleRenameItem,
++                      onRenamePet: handleRenamePet,
++                      onRenameStorageUnit: handleRenameStorageUnit,
++                      onRetrieveFromStorageUnit: handleRetrieveFromStorageUnit,
++                      onScrapeSticker: handleScrapeItemSticker,
++                      onSealSticker: handleSealItemSticker,
++                      onSwapItemsStatTrak: handleSwapItemsStatTrak,
++                      onUnequip: unequip,
++                      onUnlockContainer: handleUnlockCase,
++                      onUnsealGraffiti: handleUnsealGraffiti,
++                      onUseItem: handleUnpackItem,
++                      onViewInLoadout: viewInLoadout,
++                      ownApplicableKeychains,
++                      ownApplicablePatches,
++                      ownApplicableStickers
++                    })}
++              />
++            )
++          }
++        </InventoryPageGrid>
++      )}
++      {displayedItems.length === 0 && !isEmptyCategory && (
          <div className="m-auto flex justify-center select-none lg:w-5xl">
-@@ -361,6 +390,7 @@ export function Inventory() {
+           <div className="flex w-full items-center justify-center gap-2 bg-linear-to-r from-transparent via-black/30 to-transparent py-1">
+             <InfoIcon className="h-4" />
+@@ -361,6 +399,7 @@ export function Inventory() {
            </div>
          </div>
        )}
@@ -1697,19 +1743,46 @@ index 0000000..68735f4
 +}
 diff --git a/app/models/players.server.ts b/app/models/players.server.ts
 new file mode 100644
-index 0000000..9abf093
+index 0000000..3f6c0ee
 --- /dev/null
 +++ b/app/models/players.server.ts
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,68 @@
 +/*---------------------------------------------------------------------------------------------
 + *  PixelSkins: the other players shown above the inventory.
 + *--------------------------------------------------------------------------------------------*/
 +
 +import { prisma } from "~/db.server";
 +import { safeParseJson } from "~/shared/misc";
-+import { inventoryAllowProfile } from "./rule.server";
++import { inventoryAllowProfile, Rule } from "./rule.server";
 +
 +const MAX_PLAYERS = 20;
++
++/** Steam ids an admin hid from "Copy skins from". Their profile link still works. */
++const hiddenPlayers = new Rule({
++  name: "pixelskinsHiddenPlayers",
++  type: "string-array",
++  defaultValue: [] as string[]
++});
++
++export async function getHiddenPlayers() {
++  return await hiddenPlayers.get();
++}
++
++export async function setPlayerHidden(userId: string, isHidden: boolean) {
++  const ids = new Set(await getHiddenPlayers());
++  if (isHidden) {
++    ids.add(userId);
++  } else {
++    ids.delete(userId);
++  }
++  // Awaited, unlike Rule.set, so the page reloads with the new list.
++  const value = [...ids].join(";");
++  await prisma.rule.upsert({
++    create: { name: hiddenPlayers.name, type: "string-array", value },
++    update: { value },
++    where: { name: hiddenPlayers.name }
++  });
++}
 +
 +export function countItems(rawInventory: string | null) {
 +  const inventory = safeParseJson(rawInventory ?? "") as
@@ -1717,13 +1790,14 @@ index 0000000..9abf093
 +  return Object.keys(inventory?.items ?? {}).length;
 +}
 +
-+/** Last seen first, only those with something to copy and an open profile. */
++/** Last seen first, only those with something to copy, an open profile and not hidden by an admin. */
 +export async function getOtherPlayers(userId: string) {
++  const hidden = await getHiddenPlayers();
 +  const users = await prisma.user.findMany({
 +    orderBy: { lastSeenAt: "desc" },
 +    select: { avatar: true, id: true, name: true, rawInventory: true },
 +    take: MAX_PLAYERS,
-+    where: { id: { not: userId }, rawInventory: { not: null } }
++    where: { id: { not: userId, notIn: hidden }, rawInventory: { not: null } }
 +  });
 +  const players = await Promise.all(
 +    users.map(async ({ rawInventory, ...user }) => ({
@@ -1812,9 +1886,10 @@ diff --git a/app/root.tsx b/app/root.tsx
                {header && (
 diff --git a/app/routes/admin._index.tsx b/app/routes/admin._index.tsx
 new file mode 100644
+index 0000000..3176f85
 --- /dev/null
 +++ b/app/routes/admin._index.tsx
-@@ -0,0 +1,199 @@
+@@ -0,0 +1,232 @@
 +/*---------------------------------------------------------------------------------------------
 + *  PixelSkins: every player, with links to their inventory and Steam profile, and a button to edit their skins.
 + *--------------------------------------------------------------------------------------------*/
@@ -1833,7 +1908,11 @@ new file mode 100644
 +import { ModalButton } from "~/components/modal-button";
 +import { prisma } from "~/db.server";
 +import { middleware } from "~/middleware.server";
-+import { countItems } from "~/models/players.server";
++import {
++  countItems,
++  getHiddenPlayers,
++  setPlayerHidden
++} from "~/models/players.server";
 +import { existsUser } from "~/models/user.server";
 +import { commitSession, getSession } from "~/session.server";
 +import type { Route } from "./+types/admin._index";
@@ -1851,6 +1930,7 @@ new file mode 100644
 +  if (!(await isAdminRequest(request))) {
 +    return { users: undefined };
 +  }
++  const hidden = new Set(await getHiddenPlayers());
 +  const users = await prisma.user.findMany({
 +    orderBy: { lastSeenAt: "desc" },
 +    select: {
@@ -1864,6 +1944,7 @@ new file mode 100644
 +  return {
 +    users: users.map(({ lastSeenAt, rawInventory, ...user }) => ({
 +      ...user,
++      isHidden: hidden.has(user.id),
 +      itemCount: countItems(rawInventory),
 +      // Formatted here so hydration matches.
 +      lastSeen: lastSeenAt.toLocaleString("pt-BR", {
@@ -1891,6 +1972,13 @@ new file mode 100644
 +    throw redirect("/", {
 +      headers: { "Set-Cookie": await commitSession(session) }
 +    });
++  }
++  if (intent === "hide" || intent === "show") {
++    const userId = String(form.get("userId") ?? "");
++    if ((await isAdminRequest(request)) && (await existsUser(userId))) {
++      await setPlayerHidden(userId, intent === "hide");
++    }
++    throw redirect("/admin");
 +  }
 +  if (intent === "stop-editing" || intent === "sign-out") {
 +    const session = await getSession(request.headers.get("Cookie"));
@@ -1967,7 +2055,7 @@ new file mode 100644
 +        </Form>
 +      </div>
 +      <ul className="flex flex-col gap-2">
-+        {users.map(({ avatar, id, itemCount, lastSeen, name }) => (
++        {users.map(({ avatar, id, isHidden, itemCount, lastSeen, name }) => (
 +          <li className="flex gap-2" key={id}>
 +            <Link
 +              className="flex min-w-0 flex-1 items-center gap-3 rounded-sm bg-neutral-900/80 p-3 transition hover:bg-neutral-800"
@@ -1975,7 +2063,14 @@ new file mode 100644
 +            >
 +              <img alt="" className="size-10 rounded-full" src={avatar} />
 +              <span className="min-w-0 flex-1">
-+                <span className="block truncate">{name}</span>
++                <span className="block truncate">
++                  {name}
++                  {isHidden && (
++                    <span className="ml-2 rounded-sm bg-neutral-700 px-1.5 py-0.5 text-xs text-neutral-300">
++                      {translate("AdminHidden")}
++                    </span>
++                  )}
++                </span>
 +                <span className="block text-xs text-neutral-400">{id}</span>
 +              </span>
 +              <span className="text-right text-sm">
@@ -2006,6 +2101,19 @@ new file mode 100644
 +                value="edit"
 +              >
 +                {translate("AdminEdit")}
++              </button>
++            </Form>
++            <Form className="flex" method="post">
++              <input name="userId" type="hidden" value={id} />
++              <button
++                aria-label={`${translate(isHidden ? "AdminShow" : "AdminHide")}: ${name}`}
++                className="rounded-sm bg-neutral-900/80 px-4 text-sm transition hover:bg-neutral-800"
++                name="intent"
++                title={translate("AdminHideHint")}
++                type="submit"
++                value={isHidden ? "show" : "hide"}
++              >
++                {translate(isHidden ? "AdminShow" : "AdminHide")}
 +              </button>
 +            </Form>
 +          </li>
@@ -2254,18 +2362,23 @@ index 2b1eeca..011a561 100644
    { value: "equipped", label: "Equipped" as const },
    { value: "newest", label: "Newest" as const },
 diff --git a/app/translations/brazilian.ts b/app/translations/brazilian.ts
+index 3c95fb2..0138b8c 100644
 --- a/app/translations/brazilian.ts
 +++ b/app/translations/brazilian.ts
-@@ -8,6 +8,19 @@
+@@ -8,6 +8,23 @@ import { english } from "./english";
  // prettier-ignore
  export const brazilian = {
    ...english,
 +  AdminEdit: "Editar",
 +  AdminEditing: "Editando o inventário de {1}",
++  AdminHidden: "Oculto",
++  AdminHide: "Ocultar",
++  AdminHideHint: 'Ocultar ou mostrar este jogador em "Copie skins de"',
 +  AdminItems: "{1} itens",
 +  AdminLastSeen: "Visto em {1}",
 +  AdminPassword: "Senha",
 +  AdminPlayers: "Jogadores",
++  AdminShow: "Mostrar",
 +  AdminSignIn: "Entrar",
 +  AdminSignOut: "Sair",
 +  AdminStopEditing: "Parar de editar",
@@ -2276,7 +2389,7 @@ diff --git a/app/translations/brazilian.ts b/app/translations/brazilian.ts
    APIPageHeader: "API para programadores",
    ApplyKeychainHintMoveKeychain: /* csgo_brazilian.txt */"Clique em um chaveiro e arraste para reposicioná-lo na arma.",
    ApplyKeychainNextPosition: /* csgo_brazilian.txt */"Próxima posição",
-@@ -104,6 +117,12 @@
+@@ -104,6 +121,12 @@ export const brazilian = {
    EditorCancel: /* csgo_brazilian.txt */"Cancelar",
    EditorCopiedToClipboard: "Copiado",
    EditorCraft: "Criar",
@@ -2289,7 +2402,7 @@ diff --git a/app/translations/brazilian.ts b/app/translations/brazilian.ts
    EditorHighlight: /* csgo_brazilian.txt */"Destaque",
    EditorHighlightPlaceholder: "Procurar destaque...",
    EditorKeychainEdit: /* csgo_brazilian.txt */"Editar",
-@@ -172,7 +191,7 @@
+@@ -172,7 +195,7 @@ export const brazilian = {
    HeaderCommunityLabel: "Comunidade",
    HeaderCraftCannotCraft: "Você não pode criar itens.",
    HeaderCraftInventoryFull: "Seu inventário está cheio.",
@@ -2298,7 +2411,7 @@ diff --git a/app/translations/brazilian.ts b/app/translations/brazilian.ts
    HeaderInventoryLabel: "Inventário",
    HeaderLoadoutLabel: /* csgo_brazilian.txt */"Equipamento",
    HeaderSettingsLabel: "Configurações",
-@@ -184,6 +203,13 @@
+@@ -184,6 +207,13 @@ export const brazilian = {
    InspectUnboxingPayout: "{1} · Saldo {2}",
    InventoryApplyPatch: /* csgo_brazilian.txt */"Aplicar emblema",
    InventoryApplySticker: /* csgo_brazilian.txt */"Aplicar adesivo",
@@ -2312,7 +2425,7 @@ diff --git a/app/translations/brazilian.ts b/app/translations/brazilian.ts
    InventoryFilterAgents: /* csgo_brazilian.txt */"Agentes",
    InventoryFilterAll: /* csgo_brazilian.txt */"Todos",
    InventoryFilterAllEquipment: /* csgo_brazilian.txt */"Todos os equipamentos",
-@@ -505,7 +531,7 @@
+@@ -505,7 +535,7 @@ export const brazilian = {
    SettingsGeneral: "Geral",
    SettingsHeader: "Configurações",
    SettingsHideFilters: "Ocultar Filtros",
@@ -2321,7 +2434,7 @@ diff --git a/app/translations/brazilian.ts b/app/translations/brazilian.ts
    SettingsHideNewLabel: "Ocultar indicador de \"Novo!\" ao criar um item",
    SettingsHideUnlockFeed: "Ocultar notificações de itens raros",
    SettingsInventory: /* csgo_brazilian.txt */"Inventário",
-@@ -533,6 +559,9 @@
+@@ -533,6 +563,9 @@ export const brazilian = {
    StickerPickerRemoveConfirm: "Tem certeza de que deseja remover este adesivo?",
    StickerPickerSearchPlaceholder: "Procurar adesivo...",
    StickerScrapeLevel: /* csgo_brazilian.txt */"Nível de raspagem do adesivo",
@@ -2332,18 +2445,23 @@ diff --git a/app/translations/brazilian.ts b/app/translations/brazilian.ts
    SyncErrorDesc: "Não foi possível sincronizar as suas mudanças.",
    SyncErrorTitle: "Erro de sincronização",
 diff --git a/app/translations/english.ts b/app/translations/english.ts
+index 2a2845c..fe37974 100644
 --- a/app/translations/english.ts
 +++ b/app/translations/english.ts
-@@ -5,6 +5,19 @@
+@@ -5,6 +5,23 @@
  
  // prettier-ignore
  export const english = {
 +  AdminEdit: "Edit",
 +  AdminEditing: "Editing the inventory of {1}",
++  AdminHidden: "Hidden",
++  AdminHide: "Hide",
++  AdminHideHint: 'Hide or show this player in "Copy skins from"',
 +  AdminItems: "{1} items",
 +  AdminLastSeen: "Last seen {1}",
 +  AdminPassword: "Password",
 +  AdminPlayers: "Players",
++  AdminShow: "Show",
 +  AdminSignIn: "Sign in",
 +  AdminSignOut: "Sign out",
 +  AdminStopEditing: "Stop editing",
@@ -2354,7 +2472,7 @@ diff --git a/app/translations/english.ts b/app/translations/english.ts
  
    APIPageHeader: "API for programmers",
    ApplyKeychainHintMoveKeychain: /* csgo_english.txt */"Click and drag the keychain to move it on the weapon",
-@@ -105,6 +118,12 @@
+@@ -105,6 +122,12 @@ export const english = {
    EditorCancel: /* csgo_english.txt */"Cancel",
    EditorCopiedToClipboard: "Copied to the clipboard",
    EditorCraft: "Craft",
@@ -2367,7 +2485,7 @@ diff --git a/app/translations/english.ts b/app/translations/english.ts
    EditorHighlight: /* csgo_english.txt */"Highlight",
    EditorHighlightPlaceholder: "Search highlight...",
    EditorKeychainEdit: /* csgo_english.txt */"Edit",
-@@ -175,7 +194,7 @@
+@@ -175,7 +198,7 @@ export const english = {
    HeaderCommunityLabel: "Community",
    HeaderCraftCannotCraft: "You cannot craft.",
    HeaderCraftInventoryFull: "Your inventory is full.",
@@ -2376,7 +2494,7 @@ diff --git a/app/translations/english.ts b/app/translations/english.ts
    HeaderInventoryLabel: "Inventory",
    HeaderLoadoutLabel: /* csgo_english.txt */"Loadout",
    HeaderSettingsLabel: "Settings",
-@@ -187,6 +206,13 @@
+@@ -187,6 +210,13 @@ export const english = {
    InspectUnboxingPayout: "{1} · Balance {2}",
    InventoryApplyPatch: /* csgo_english.txt */"Apply Patch",
    InventoryApplySticker: /* csgo_english.txt */"Apply Sticker",
@@ -2390,7 +2508,7 @@ diff --git a/app/translations/english.ts b/app/translations/english.ts
    InventoryFilterAgents: /* csgo_english.txt */"Agents",
    InventoryFilterAll: /* csgo_english.txt */"All",
    InventoryFilterAllEquipment: /* csgo_english.txt */"All Equipment",
-@@ -566,6 +592,9 @@
+@@ -566,6 +596,9 @@ export const english = {
    StickerPickerReorder: "Drag to reorder",
    StickerPickerSearchPlaceholder: "Search sticker...",
    StickerScrapeLevel: /* csgo_english.txt */"Sticker Scrape Level",
@@ -2401,18 +2519,23 @@ diff --git a/app/translations/english.ts b/app/translations/english.ts
    SyncErrorDesc: "An error occurred while syncing your changes.",
    SyncErrorTitle: "Sync Error",
 diff --git a/app/translations/portuguese.ts b/app/translations/portuguese.ts
+index 7e26099..a2658d7 100644
 --- a/app/translations/portuguese.ts
 +++ b/app/translations/portuguese.ts
-@@ -8,6 +8,19 @@
+@@ -8,6 +8,23 @@ import { english } from "./english";
  // prettier-ignore
  export const portuguese = {
    ...english,
 +  AdminEdit: "Editar",
 +  AdminEditing: "A editar o inventário de {1}",
++  AdminHidden: "Oculto",
++  AdminHide: "Ocultar",
++  AdminHideHint: 'Ocultar ou mostrar este jogador em "Copia skins de"',
 +  AdminItems: "{1} itens",
 +  AdminLastSeen: "Visto em {1}",
 +  AdminPassword: "Palavra-passe",
 +  AdminPlayers: "Jogadores",
++  AdminShow: "Mostrar",
 +  AdminSignIn: "Entrar",
 +  AdminSignOut: "Sair",
 +  AdminStopEditing: "Parar de editar",
@@ -2423,7 +2546,7 @@ diff --git a/app/translations/portuguese.ts b/app/translations/portuguese.ts
    APIPageHeader: "API para programadores",
    ApplyKeychainHintMoveKeychain: /* csgo_portuguese.txt */"Clica num amuleto e arrasta-o para o deslocares na arma",
    ApplyKeychainNextPosition: /* csgo_portuguese.txt */"Posição seguinte",
-@@ -104,6 +117,12 @@
+@@ -104,6 +121,12 @@ export const portuguese = {
    EditorCancel: /* csgo_portuguese.txt */"Cancelar",
    EditorCopiedToClipboard: "Copiado para a área de transferência",
    EditorCraft: "Criar",
@@ -2436,7 +2559,7 @@ diff --git a/app/translations/portuguese.ts b/app/translations/portuguese.ts
    EditorHighlight: /* csgo_portuguese.txt */"Destaque",
    EditorHighlightPlaceholder: "Procurar destaque...",
    EditorKeychainEdit: /* csgo_portuguese.txt */"Editar",
-@@ -172,7 +191,7 @@
+@@ -172,7 +195,7 @@ export const portuguese = {
    HeaderCommunityLabel: "Comunidade",
    HeaderCraftCannotCraft: "Não podes criar.",
    HeaderCraftInventoryFull: "O teu inventário está cheio.",
@@ -2445,7 +2568,7 @@ diff --git a/app/translations/portuguese.ts b/app/translations/portuguese.ts
    HeaderInventoryLabel: "Inventário",
    HeaderLoadoutLabel: /* csgo_portuguese.txt */"Equipamento",
    HeaderSettingsLabel: "Configurações",
-@@ -184,6 +203,13 @@
+@@ -184,6 +207,13 @@ export const portuguese = {
    InspectUnboxingPayout: "{1} · Saldo {2}",
    InventoryApplyPatch: /* csgo_portuguese.txt */"Aplicar emblema",
    InventoryApplySticker: /* csgo_portuguese.txt */"Aplicar autocolante",
@@ -2459,7 +2582,7 @@ diff --git a/app/translations/portuguese.ts b/app/translations/portuguese.ts
    InventoryFilterAgents: /* csgo_portuguese.txt */"Agentes",
    InventoryFilterAll: /* csgo_portuguese.txt */"Todos",
    InventoryFilterAllEquipment: /* csgo_portuguese.txt */"Todo o equipamento",
-@@ -505,7 +531,7 @@
+@@ -505,7 +535,7 @@ export const portuguese = {
    SettingsGeneral: "Geral",
    SettingsHeader: "Definições",
    SettingsHideFilters: "Ocultar filtros",
@@ -2468,7 +2591,7 @@ diff --git a/app/translations/portuguese.ts b/app/translations/portuguese.ts
    SettingsHideNewLabel: "Ocultar etiqueta \"Novo!\" ao criar um item",
    SettingsHideUnlockFeed: "Ocultar notificações de itens raros",
    SettingsInventory: /* csgo_portuguese.txt */"Inventário",
-@@ -533,6 +559,9 @@
+@@ -533,6 +563,9 @@ export const portuguese = {
    StickerPickerRemoveConfirm: "Tens a certeza de que queres remover este autocolante?",
    StickerPickerSearchPlaceholder: "Procurar autocolante...",
    StickerScrapeLevel: /* csgo_portuguese.txt */"Nível de raspagem do autocolante",
@@ -2479,10 +2602,10 @@ diff --git a/app/translations/portuguese.ts b/app/translations/portuguese.ts
    SyncErrorDesc: "Ocorreu um erro ao sincronizar as tuas alterações.",
    SyncErrorTitle: "Erro de sincronização",
 diff --git a/app/components/item-picker.tsx b/app/components/item-picker.tsx
-index 765296b..f410472 100644
+index 765296b..562ef9f 100644
 --- a/app/components/item-picker.tsx
 +++ b/app/components/item-picker.tsx
-@@ -1,18 +1,94 @@
+@@ -1,18 +1,101 @@
 -/*---------------------------------------------------------------------------------------------
 - *  Copyright (c) Ian Lucas. All rights reserved.
 - *  Licensed under the MIT License. See License.txt in the project root for license information.
@@ -2497,7 +2620,7 @@ index 765296b..f410472 100644
 +  faArrowLeft
 +} from "@fortawesome/free-solid-svg-icons";
 +import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-+import { ComponentProps, useState } from "react";
++import { ComponentProps, CSSProperties, useState } from "react";
  import { useTranslate } from "./app-context";
 -import { useItemPickerState } from "./hooks/use-item-picker-state";
 -import { IconInput } from "./icon-input";
@@ -2546,11 +2669,14 @@ index 765296b..f410472 100644
 +      )}
 +      {items.slice(0, limit).map((item) => {
 +        const label = model ? item.name.split(" | ").at(-1) : item.name;
++        // PixelSkins: Doppler and Gamma Doppler finishes share one name; the
++        // phase (Phase 1-4, Ruby, Sapphire, Black Pearl, Emerald) tells them apart.
++        const phase = item.isPaintable() ? item.alternateName : undefined;
 +        return (
 +          <button
 +            type="button"
 +            key={item.id}
-+            title={item.name}
++            title={phase ? `${item.name} | ${phase}` : item.name}
 +            {...getSoundProps({
 +              hover: "inventory_item_rollover",
 +              press: "inventory_item_select"
@@ -2579,7 +2705,11 @@ index 765296b..f410472 100644
 +                alt=""
 +              />
 +            </span>
-+            <strong>{label}</strong>
++            {/* PixelSkins: a long name slides on hover instead of staying cut. */}
++            <strong style={{ "--px-len": label?.length ?? 0 } as CSSProperties}>
++              <span>{label}</span>
++            </strong>
++            {phase && <small className="px-picker-phase">{phase}</small>}
 +          </button>
 +        );
 +      })}
@@ -2589,7 +2719,7 @@ index 765296b..f410472 100644
  
  export function ItemPicker({
    navItems,
-@@ -21,32 +97,99 @@ export function ItemPicker({
+@@ -21,32 +104,99 @@ export function ItemPicker({
    navItems: ComponentProps<typeof ModalNav>["items"];
    onPickItem: ItemClickHandler;
  }) {
@@ -2713,10 +2843,10 @@ index 765296b..f410472 100644
  }
 diff --git a/app/components/craft-equip-button.tsx b/app/components/craft-equip-button.tsx
 new file mode 100644
-index 0000000..259182b
+index 0000000..8fbaada
 --- /dev/null
 +++ b/app/components/craft-equip-button.tsx
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,100 @@
 +import {
 +  autoUpdate,
 +  flip,
@@ -2762,19 +2892,24 @@ index 0000000..259182b
 +    useRole(context)
 +  ]);
 +
-+  if (item.teams === undefined) {
++  const ct = item.teams?.includes(CS2Team.CT) ?? true;
++  const t = item.teams?.includes(CS2Team.T) ?? true;
++  // PixelSkins: only show the CT / T / CT + T picker when there is a real
++  // choice. Items for one side only (e.g. USP-S is CT only) are equipped on
++  // that side right away.
++  if (item.teams === undefined || !ct || !t) {
++    const target: EquipTarget =
++      ct && !t ? CS2Team.CT : t && !ct ? CS2Team.T : "all";
 +    return (
 +      <ModalButton
 +        disabled={disabled}
 +        variant="primary"
-+        onClick={() => onEquip("all")}
++        onClick={() => onEquip(target)}
 +      >
 +        {label}
 +      </ModalButton>
 +    );
 +  }
-+  const ct = item.teams.includes(CS2Team.CT);
-+  const t = item.teams.includes(CS2Team.T);
 +  return (
 +    <>
 +      <ModalButton
@@ -2794,28 +2929,16 @@ index 0000000..259182b
 +            {...getFloatingProps()}
 +            aria-label={label}
 +          >
-+            <button
-+              type="button"
-+              disabled={!ct || !t}
-+              onClick={() => onEquip("all")}
-+            >
++            <button type="button" onClick={() => onEquip("all")}>
 +              <span>{translate("EditorEquipBoth")}</span>
 +              <span className="px-both-teams">
 +                <b>CT</b> + <b>T</b>
 +              </span>
 +            </button>
-+            <button
-+              type="button"
-+              disabled={!ct}
-+              onClick={() => onEquip(CS2Team.CT)}
-+            >
++            <button type="button" onClick={() => onEquip(CS2Team.CT)}>
 +              CT
 +            </button>
-+            <button
-+              type="button"
-+              disabled={!t}
-+              onClick={() => onEquip(CS2Team.T)}
-+            >
++            <button type="button" onClick={() => onEquip(CS2Team.T)}>
 +              T
 +            </button>
 +          </div>
@@ -3169,10 +3292,10 @@ index 28b8e18..8b9eb48 100644
    );
  }
 diff --git a/app/sound.client.test.ts b/app/sound.client.test.ts
-index c39bf73..3fe3e94 100644
+index c39bf73..b06da25 100644
 --- a/app/sound.client.test.ts
 +++ b/app/sound.client.test.ts
-@@ -109,14 +109,20 @@ describe("playSound", () => {
+@@ -109,14 +109,26 @@ describe("playSound", () => {
      expect(fetch).not.toHaveBeenCalled();
    });
  
@@ -3181,6 +3304,12 @@ index c39bf73..3fe3e94 100644
 +    window.localStorage.setItem("appVolume", "0");
 +    const { getAppVolume } = await import("./user-storage");
 +    expect(getAppVolume()).toBe(0);
++  });
++
++  test("starts new users with the slider at 30%", async () => {
++    const { DEFAULT_APP_VOLUME, getAppVolume } = await import("./user-storage");
++    expect(DEFAULT_APP_VOLUME).toBe(0.3);
++    expect(getAppVolume()).toBeCloseTo(0.3 * 0.25);
 +  });
 +
 +  test("applies pitch, event volume, the saved slider and master gain", async () => {
@@ -3195,33 +3324,36 @@ index c39bf73..3fe3e94 100644
      expect(source.start).toHaveBeenCalledWith(10);
    });
  
-@@ -153,10 +159,10 @@ describe("playSound", () => {
+@@ -153,10 +165,10 @@ describe("playSound", () => {
      expect(select.playbackRate.value).toBe(1.2);
      expect(select.start).toHaveBeenCalledWith(10);
      const close = getSource("inventory_item_close_01.wav");
 -    expect(close.output?.gain.value).toBe(0.15);
-+    expect(close.output?.gain.value).toBe(0.15 * 0.25);
++    expect(close.output?.gain.value).toBeCloseTo(0.15 * 0.3 * 0.25);
      expect(close.start).toHaveBeenCalledWith(10.1);
      const slideIn = getSource("submenu_leveloptions_slidein_01.wav");
 -    expect(slideIn.output?.gain.value).toBe(0.1);
-+    expect(slideIn.output?.gain.value).toBe(0.1 * 0.25);
++    expect(slideIn.output?.gain.value).toBeCloseTo(0.1 * 0.3 * 0.25);
      expect(slideIn.start).toHaveBeenCalledWith(10.1);
    });
  
 diff --git a/app/user-storage.ts b/app/user-storage.ts
-index c507256..0471bf0 100644
+index c507256..72919c5 100644
 --- a/app/user-storage.ts
 +++ b/app/user-storage.ts
-@@ -11,6 +11,8 @@ import {
+@@ -10,7 +10,10 @@ import {
+ } from "./local-storage";
  
  export const APP_VOLUME_STORAGE_KEY = "appVolume";
- export const DEFAULT_APP_VOLUME = 1;
+-export const DEFAULT_APP_VOLUME = 1;
++// PixelSkins: new users (nothing saved yet) start with the slider at 30%.
++export const DEFAULT_APP_VOLUME = 0.3;
 +// Keep the user's slider and mute setting while lowering the site's output.
 +const MASTER_GAIN = 0.25;
  
  export function cacheAuthenticatedUserId(value: string) {
    return setToLocalStorage("userId", value);
-@@ -21,5 +23,8 @@ export function didUserAuthenticateInThisBrowser() {
+@@ -21,5 +24,8 @@ export function didUserAuthenticateInThisBrowser() {
  }
  
  export function getAppVolume() {
@@ -3481,3 +3613,34 @@ new file mode 100644
 +    </Form>
 +  );
 +}
+diff --git a/app/components/item-editor-name.tsx b/app/components/item-editor-name.tsx
+index 8211d4e..2b8609b 100644
+--- a/app/components/item-editor-name.tsx
++++ b/app/components/item-editor-name.tsx
+@@ -21,6 +21,12 @@ export function ItemEditorName({ item }: { item: CS2EconomyItem }) {
+       >
+         {name}
+       </div>
++      {/* PixelSkins: shows which Doppler phase was picked. */}
++      {item.isPaintable() && has(item.alternateName) && (
++        <div className="px-editor-phase -mt-1 text-sm">
++          {item.alternateName}
++        </div>
++      )}
+     </div>
+   );
+ }
+diff --git a/app/components/highlight-reel-popup.test.tsx b/app/components/highlight-reel-popup.test.tsx
+index 7c93669..6b7835f 100644
+--- a/app/components/highlight-reel-popup.test.tsx
++++ b/app/components/highlight-reel-popup.test.tsx
+@@ -43,7 +43,8 @@ describe("HighlightReelPopup", () => {
+     expect(video?.src).toBe(highlight.getVideoUrl("1080p"));
+     expect(video?.loop).toBe(true);
+     expect(video?.muted).toBe(false);
+-    expect(video?.volume).toBe(0.25);
++    // The saved slider times the PixelSkins master gain (0.25).
++    expect(video?.volume).toBe(0.25 * 0.25);
+   });
+ 
+   test("closes on Escape without closing the inspect underneath", () => {

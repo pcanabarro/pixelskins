@@ -5,7 +5,9 @@ by Ian Lucas (MIT), self-hosted with our name, logo and look. It is not a fork: 
 
 - `theme/theme.css`: colors, font and layout, appended to the upstream stylesheet;
 - `patches/`: small source changes (weapon categories, the Skin Change button, the logo as "show everything", default
-  items hidden by default once there is something in the inventory, the admin page, and copying from a profile);
+  items hidden by default once there is something in the inventory, an empty category showing only the "Add Skin" button,
+  the admin page, copying from a profile, the Doppler phase in the skin picker, "Craft & equip" equipping one-side items
+  without asking for a side, and the phone menu opening over the category bar);
 - `rules.sql` and `brand/`: name, logo and site settings, written to the database.
 
 ## Run it locally
@@ -35,6 +37,7 @@ No open ports on the router. Create a tunnel in the Cloudflare dashboard with a 
 `/admin` lists every player, with links to their inventory and Steam profile and a button to edit their skins. It needs `ADMIN_PASSWORD` in `.env` and answers 404 without it.
 On someone else's profile link (`/profiles/<steam id>`), click an item and choose "Copy to my inventory".
 Players who are signed in also see a strip of the other players above their inventory, linking to those profiles.
+On `/admin`, "Hide" takes a player out of that strip ("Copy skins from"); "Show" puts them back. Their profile link still works.
 
 ## Backup
 

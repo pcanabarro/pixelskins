@@ -12,7 +12,8 @@ Live at <https://skin.canabarro.me>. Based on
 ## How it works
 
 1. **Sign in with Steam**, with the account you play CS2 with.
-2. **Equip what you like:** knives, gloves and weapon skins, for CT, T or both sides.
+2. **Equip what you like:** knives, gloves and weapon skins, for CT, T or both sides. Doppler knives show their phase
+   (Ruby, Sapphire, Phase 1 to 4...) in the picker.
 3. **Type `!ws` in game.** The server loads what you picked.
 
 Saw a skin you liked on a friend? Open their inventory from the strip at the top, click the item and choose
