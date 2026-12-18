@@ -2602,10 +2602,10 @@ index 7e26099..a2658d7 100644
    SyncErrorDesc: "Ocorreu um erro ao sincronizar as tuas alterações.",
    SyncErrorTitle: "Erro de sincronização",
 diff --git a/app/components/item-picker.tsx b/app/components/item-picker.tsx
-index 765296b..1bcdd27 100644
+index 765296b..562ef9f 100644
 --- a/app/components/item-picker.tsx
 +++ b/app/components/item-picker.tsx
-@@ -1,18 +1,98 @@
+@@ -1,18 +1,101 @@
 -/*---------------------------------------------------------------------------------------------
 - *  Copyright (c) Ian Lucas. All rights reserved.
 - *  Licensed under the MIT License. See License.txt in the project root for license information.
@@ -2620,7 +2620,7 @@ index 765296b..1bcdd27 100644
 +  faArrowLeft
 +} from "@fortawesome/free-solid-svg-icons";
 +import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-+import { ComponentProps, useState } from "react";
++import { ComponentProps, CSSProperties, useState } from "react";
  import { useTranslate } from "./app-context";
 -import { useItemPickerState } from "./hooks/use-item-picker-state";
 -import { IconInput } from "./icon-input";
@@ -2705,7 +2705,10 @@ index 765296b..1bcdd27 100644
 +                alt=""
 +              />
 +            </span>
-+            <strong>{label}</strong>
++            {/* PixelSkins: a long name slides on hover instead of staying cut. */}
++            <strong style={{ "--px-len": label?.length ?? 0 } as CSSProperties}>
++              <span>{label}</span>
++            </strong>
 +            {phase && <small className="px-picker-phase">{phase}</small>}
 +          </button>
 +        );
@@ -2716,7 +2719,7 @@ index 765296b..1bcdd27 100644
  
  export function ItemPicker({
    navItems,
-@@ -21,32 +101,99 @@ export function ItemPicker({
+@@ -21,32 +104,99 @@ export function ItemPicker({
    navItems: ComponentProps<typeof ModalNav>["items"];
    onPickItem: ItemClickHandler;
  }) {
