@@ -860,7 +860,7 @@ index 0000000..c1846f3
 +  );
 +}
 diff --git a/app/components/hooks/use-item-picker-state.ts b/app/components/hooks/use-item-picker-state.ts
-index 9f40b32..239b9d2 100644
+index 9f40b32..c08d58d 100644
 --- a/app/components/hooks/use-item-picker-state.ts
 +++ b/app/components/hooks/use-item-picker-state.ts
 @@ -4,7 +4,10 @@
@@ -875,7 +875,7 @@ index 9f40b32..239b9d2 100644
  import { isNewItem } from "~/shared/economy";
  import {
    ECONOMY_ITEM_FILTERS,
-@@ -13,11 +16,16 @@ import {
+@@ -13,11 +16,33 @@ import {
    getBaseItems,
    getPaidItems
  } from "~/shared/economy-filters";
@@ -889,10 +889,27 @@ index 9f40b32..239b9d2 100644
 +  return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 +}
 +
++// PixelSkins: Doppler finishes share one name, so they are ordered by phase.
++const PHASES = [
++  "Phase 1",
++  "Phase 2",
++  "Phase 3",
++  "Phase 4",
++  "Ruby",
++  "Sapphire",
++  "Black Pearl",
++  "Emerald"
++];
++
++function phaseRank({ alternateName }: CS2EconomyItem) {
++  const index = PHASES.indexOf(alternateName ?? "");
++  return index < 0 ? PHASES.length : index;
++}
++
  export type ItemPickerState = ReturnType<typeof useItemPickerState>;
  
  export function useItemPickerState({
-@@ -39,12 +47,33 @@ export function useItemPickerState({
+@@ -39,12 +64,33 @@ export function useItemPickerState({
        return categoryFilter(filter);
      });
    }, []);
@@ -928,7 +945,7 @@ index 9f40b32..239b9d2 100644
    function reset() {
      setQuery("");
      setModel(undefined);
-@@ -60,7 +89,7 @@ export function useItemPickerState({
+@@ -60,7 +106,7 @@ export function useItemPickerState({
        return onPickItem(item, image);
      }
      setQuery("");
@@ -937,7 +954,7 @@ index 9f40b32..239b9d2 100644
    };
  
    function filterItem(item: CS2EconomyItem) {
-@@ -71,18 +100,13 @@ export function useItemPickerState({
+@@ -71,18 +117,13 @@ export function useItemPickerState({
      if (item.isDefault && item.isKeychain()) {
        return false;
      }
@@ -961,7 +978,7 @@ index 9f40b32..239b9d2 100644
    }
  
    const items = useMemo(() => {
-@@ -91,20 +115,41 @@ export function useItemPickerState({
+@@ -91,20 +132,43 @@ export function useItemPickerState({
        items = newItems.filter(filterItem);
      } else {
        items = (
@@ -976,6 +993,8 @@ index 9f40b32..239b9d2 100644
 +
        items = items.filter(isItemCraftable);
      }
+-    return items.sort((a, b) => a.name.localeCompare(b.name));
+-  }, [filter, model, query]);
 +    if (filter.label === "Knife" && !model) {
 +      const preferred = [
 +        "bayonet",
@@ -995,8 +1014,9 @@ index 9f40b32..239b9d2 100644
 +        (a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)
 +      );
 +    }
-     return items.sort((a, b) => a.name.localeCompare(b.name));
--  }, [filter, model, query]);
++    return items.sort(
++      (a, b) => a.name.localeCompare(b.name) || phaseRank(a) - phaseRank(b)
++    );
 +  }, [filter, model, query, english, isItemCraftable, newItems]);
  
    const ignoreRarityColor = model === undefined && filter.hasModel;
@@ -2479,10 +2499,10 @@ diff --git a/app/translations/portuguese.ts b/app/translations/portuguese.ts
    SyncErrorDesc: "Ocorreu um erro ao sincronizar as tuas alterações.",
    SyncErrorTitle: "Erro de sincronização",
 diff --git a/app/components/item-picker.tsx b/app/components/item-picker.tsx
-index 765296b..f410472 100644
+index 765296b..acd7a50 100644
 --- a/app/components/item-picker.tsx
 +++ b/app/components/item-picker.tsx
-@@ -1,18 +1,94 @@
+@@ -1,18 +1,98 @@
 -/*---------------------------------------------------------------------------------------------
 - *  Copyright (c) Ian Lucas. All rights reserved.
 - *  Licensed under the MIT License. See License.txt in the project root for license information.
@@ -2546,11 +2566,14 @@ index 765296b..f410472 100644
 +      )}
 +      {items.slice(0, limit).map((item) => {
 +        const label = model ? item.name.split(" | ").at(-1) : item.name;
++        // PixelSkins: Doppler and Gamma Doppler finishes share one name; the
++        // phase (Phase 1-4, Ruby, Sapphire, Black Pearl, Emerald) tells them apart.
++        const phase = item.isPaintable() ? item.alternateName : undefined;
 +        return (
 +          <button
 +            type="button"
 +            key={item.id}
-+            title={item.name}
++            title={phase ? `${item.name} | ${phase}` : item.name}
 +            {...getSoundProps({
 +              hover: "inventory_item_rollover",
 +              press: "inventory_item_select"
@@ -2578,6 +2601,7 @@ index 765296b..f410472 100644
 +                draggable={false}
 +                alt=""
 +              />
++              {phase && <small className="px-picker-phase">{phase}</small>}
 +            </span>
 +            <strong>{label}</strong>
 +          </button>
@@ -2589,7 +2613,7 @@ index 765296b..f410472 100644
  
  export function ItemPicker({
    navItems,
-@@ -21,32 +97,99 @@ export function ItemPicker({
+@@ -21,32 +101,99 @@ export function ItemPicker({
    navItems: ComponentProps<typeof ModalNav>["items"];
    onPickItem: ItemClickHandler;
  }) {
@@ -3481,3 +3505,20 @@ new file mode 100644
 +    </Form>
 +  );
 +}
+diff --git a/app/components/item-editor-name.tsx b/app/components/item-editor-name.tsx
+index 8211d4e..d54b110 100644
+--- a/app/components/item-editor-name.tsx
++++ b/app/components/item-editor-name.tsx
+@@ -21,6 +21,12 @@ export function ItemEditorName({ item }: { item: CS2EconomyItem }) {
+       >
+         {name}
+       </div>
++      {/* PixelSkins: shows which Doppler phase was picked. */}
++      {item.isPaintable() && has(item.alternateName) && (
++        <div className="-mt-1 text-sm text-neutral-200">
++          {item.alternateName}
++        </div>
++      )}
+     </div>
+   );
+ }
