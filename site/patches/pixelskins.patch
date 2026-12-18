@@ -3289,10 +3289,10 @@ index 28b8e18..8b9eb48 100644
    );
  }
 diff --git a/app/sound.client.test.ts b/app/sound.client.test.ts
-index c39bf73..3fe3e94 100644
+index c39bf73..b06da25 100644
 --- a/app/sound.client.test.ts
 +++ b/app/sound.client.test.ts
-@@ -109,14 +109,20 @@ describe("playSound", () => {
+@@ -109,14 +109,26 @@ describe("playSound", () => {
      expect(fetch).not.toHaveBeenCalled();
    });
  
@@ -3301,6 +3301,12 @@ index c39bf73..3fe3e94 100644
 +    window.localStorage.setItem("appVolume", "0");
 +    const { getAppVolume } = await import("./user-storage");
 +    expect(getAppVolume()).toBe(0);
++  });
++
++  test("starts new users with the slider at 30%", async () => {
++    const { DEFAULT_APP_VOLUME, getAppVolume } = await import("./user-storage");
++    expect(DEFAULT_APP_VOLUME).toBe(0.3);
++    expect(getAppVolume()).toBeCloseTo(0.3 * 0.25);
 +  });
 +
 +  test("applies pitch, event volume, the saved slider and master gain", async () => {
@@ -3315,33 +3321,36 @@ index c39bf73..3fe3e94 100644
      expect(source.start).toHaveBeenCalledWith(10);
    });
  
-@@ -153,10 +159,10 @@ describe("playSound", () => {
+@@ -153,10 +165,10 @@ describe("playSound", () => {
      expect(select.playbackRate.value).toBe(1.2);
      expect(select.start).toHaveBeenCalledWith(10);
      const close = getSource("inventory_item_close_01.wav");
 -    expect(close.output?.gain.value).toBe(0.15);
-+    expect(close.output?.gain.value).toBe(0.15 * 0.25);
++    expect(close.output?.gain.value).toBeCloseTo(0.15 * 0.3 * 0.25);
      expect(close.start).toHaveBeenCalledWith(10.1);
      const slideIn = getSource("submenu_leveloptions_slidein_01.wav");
 -    expect(slideIn.output?.gain.value).toBe(0.1);
-+    expect(slideIn.output?.gain.value).toBe(0.1 * 0.25);
++    expect(slideIn.output?.gain.value).toBeCloseTo(0.1 * 0.3 * 0.25);
      expect(slideIn.start).toHaveBeenCalledWith(10.1);
    });
  
 diff --git a/app/user-storage.ts b/app/user-storage.ts
-index c507256..0471bf0 100644
+index c507256..72919c5 100644
 --- a/app/user-storage.ts
 +++ b/app/user-storage.ts
-@@ -11,6 +11,8 @@ import {
+@@ -10,7 +10,10 @@ import {
+ } from "./local-storage";
  
  export const APP_VOLUME_STORAGE_KEY = "appVolume";
- export const DEFAULT_APP_VOLUME = 1;
+-export const DEFAULT_APP_VOLUME = 1;
++// PixelSkins: new users (nothing saved yet) start with the slider at 30%.
++export const DEFAULT_APP_VOLUME = 0.3;
 +// Keep the user's slider and mute setting while lowering the site's output.
 +const MASTER_GAIN = 0.25;
  
  export function cacheAuthenticatedUserId(value: string) {
    return setToLocalStorage("userId", value);
-@@ -21,5 +23,8 @@ export function didUserAuthenticateInThisBrowser() {
+@@ -21,5 +24,8 @@ export function didUserAuthenticateInThisBrowser() {
  }
  
  export function getAppVolume() {
@@ -3618,3 +3627,17 @@ index 8211d4e..2b8609b 100644
      </div>
    );
  }
+diff --git a/app/components/highlight-reel-popup.test.tsx b/app/components/highlight-reel-popup.test.tsx
+index 7c93669..6b7835f 100644
+--- a/app/components/highlight-reel-popup.test.tsx
++++ b/app/components/highlight-reel-popup.test.tsx
+@@ -43,7 +43,8 @@ describe("HighlightReelPopup", () => {
+     expect(video?.src).toBe(highlight.getVideoUrl("1080p"));
+     expect(video?.loop).toBe(true);
+     expect(video?.muted).toBe(false);
+-    expect(video?.volume).toBe(0.25);
++    // The saved slider times the PixelSkins master gain (0.25).
++    expect(video?.volume).toBe(0.25 * 0.25);
+   });
+ 
+   test("closes on Escape without closing the inspect underneath", () => {
