@@ -69,10 +69,9 @@ index 0000000..b322017
 +  return await adminCookie.serialize("", { maxAge: 0 });
 +}
 diff --git a/app/components/app-context.tsx b/app/components/app-context.tsx
-index ef78549..fafb8ef 100644
 --- a/app/components/app-context.tsx
 +++ b/app/components/app-context.tsx
-@@ -37,6 +37,7 @@ import {
+@@ -37,6 +37,7 @@
    getCharmDetachmentsToDisplay,
    getFreeItemsToDisplay
  } from "~/shared/inventory";
@@ -80,15 +79,41 @@ index ef78549..fafb8ef 100644
  import {
    EquippedInventory,
    createEquippedInventory
-@@ -121,6 +122,7 @@ export function useEquippedInventory() {
+@@ -121,6 +122,8 @@
  
  export function AppProvider({
    children,
++  isEditingPlayer,
 +  players,
    preferences,
    rules,
    user
-@@ -234,6 +236,9 @@ export function AppProvider({
+@@ -182,8 +185,11 @@
+   }, [rules.viewer]);
+ 
+   useEffect(() => {
+-    cacheInventoryData(inventory.stringify());
+-  }, [inventory]);
++    // PixelSkins: this cache belongs to the admin, not to the player being edited.
++    if (!isEditingPlayer) {
++      cacheInventoryData(inventory.stringify());
++    }
++  }, [inventory, isEditingPlayer]);
+ 
+   useEffect(() => {
+     if (user !== undefined) {
+@@ -202,7 +208,9 @@
+           );
+         }
+       }
+-      cacheAuthenticatedUserId(user.id);
++      if (!isEditingPlayer) {
++        cacheAuthenticatedUserId(user.id);
++      }
+       sync.syncedAt = user.syncedAt.getTime();
+     }
+   }, [user]);
+@@ -234,6 +242,9 @@
      ]
    );
  
@@ -98,7 +123,7 @@ index ef78549..fafb8ef 100644
    const items = useMemo(
      () =>
        (preferences.hideFilters
-@@ -243,19 +248,19 @@ export function AppProvider({
+@@ -243,19 +254,19 @@
          inventory
            .getAll()
            .filter(
@@ -122,7 +147,11 @@ index ef78549..fafb8ef 100644
        preferences.hideFilters,
        inventoryFilter.sortItems
      ]
-@@ -271,6 +276,7 @@ export function AppProvider({
+@@ -268,9 +279,11 @@
+         equipped,
+         inventory,
+         inventoryFilter,
++        isEditingPlayer,
          items,
          loadouts,
          translation: translation,
@@ -456,10 +485,9 @@ index 0000000..ba515ae
 +  );
 +}
 diff --git a/app/components/footer.tsx b/app/components/footer.tsx
-index ceb93b2..53636ad 100644
 --- a/app/components/footer.tsx
 +++ b/app/components/footer.tsx
-@@ -7,6 +7,7 @@ import { ClientOnly } from "remix-utils/client-only";
+@@ -7,6 +7,7 @@
  import { DEFAULT_APP_FOOTER_NAME } from "~/app-defaults";
  import { isOurHostname } from "~/shared/misc";
  import { useRules } from "./app-context";
@@ -467,7 +495,19 @@ index ceb93b2..53636ad 100644
  
  export function Footer() {
    const { appFooterName } = useRules();
-@@ -62,6 +63,7 @@ export function Footer() {
+@@ -52,16 +53,17 @@
+             <div className="text-center text-[10px]">
+               powered by{" "}
+               <a
+-                href="https://github.com/ianlucas/cs2-inventory-simulator"
++                href="https://github.com/pcanabarro/pixelskins"
+                 className="underline hover:text-blue-500"
+                 target="_blank"
+               >
+-                Inventory Simulator
++                PixelSkins
+               </a>
+             </div>
            )
          }
        />
@@ -1239,7 +1279,7 @@ index 41adf75..2ab26e7 100644
  import { Presence } from "./presence";
  import { RemoveItemPatch } from "./remove-item-patch";
  import { RenameItem } from "./rename-item";
-@@ -53,11 +54,16 @@ import { RenamePet } from "./rename-pet";
+@@ -53,11 +54,21 @@ import { RenamePet } from "./rename-pet";
  import { RenameStorageUnit } from "./rename-storage-unit";
  import { ScrapeItemSticker } from "./scrape-item-sticker";
  import { SealItemSticker } from "./seal-item-sticker";
@@ -1250,13 +1290,18 @@ index 41adf75..2ab26e7 100644
  import { UnpackItem } from "./unpack-item";
  import { UnsealGraffiti } from "./unseal-graffiti";
  
-+// Insert after sorting so the shortcut always occupies the first slot.
 +const addSkinCard = { uid: -99999, isAddSkinCard: true } as const;
++
++/** Puts the "add" card right after the player's last item, before any default items (negative uids). */
++function withAddSkinCard<T extends { uid: number }>(items: T[]) {
++  const index = items.map(({ uid }) => uid >= 0).lastIndexOf(true) + 1;
++  return [...items.slice(0, index), addSkinCard, ...items.slice(index)];
++}
 +
  export function Inventory() {
    const translate = useTranslate();
    const sync = useSync();
-@@ -308,50 +314,68 @@ export function Inventory() {
+@@ -308,50 +319,68 @@ export function Inventory() {
            onDismiss={dismissSelectItem}
          />
        ) : (
@@ -1314,7 +1359,7 @@ index 41adf75..2ab26e7 100644
 -        )}
 +      <InventoryPageGrid
 +        items={
-+          isSelectingAnItem ? displayedItems : [addSkinCard, ...displayedItems]
++          isSelectingAnItem ? displayedItems : withAddSkinCard(displayedItems)
 +        }
 +        layoutKey="inventory"
 +      >
@@ -1368,7 +1413,7 @@ index 41adf75..2ab26e7 100644
        </InventoryPageGrid>
        {displayedItems.length === 0 && (
          <div className="m-auto flex justify-center select-none lg:w-5xl">
-@@ -361,6 +385,7 @@ export function Inventory() {
+@@ -361,6 +390,7 @@ export function Inventory() {
            </div>
          </div>
        )}
@@ -1710,10 +1755,19 @@ index 5fa3c23..228d555 100644
      hideUnlockFeed: session.get("hideUnlockFeed") === "true" || false,
      prefer2dStickerEditor:
 diff --git a/app/root.tsx b/app/root.tsx
-index 9b1a750..0701b15 100644
 --- a/app/root.tsx
 +++ b/app/root.tsx
-@@ -47,6 +47,7 @@ import {
+@@ -19,7 +19,8 @@
+   useLoaderData,
+   useMatches
+ } from "react-router";
+-import { findRequestUser } from "./auth.server";
++import { findRequestUser, getEditedUserId } from "./auth.server";
++import { AdminEditBar } from "./components/admin-edit-bar";
+ import { AppProvider } from "./components/app-context";
+ import { Background } from "./components/background";
+ import { CloudflareAnalyticsScript } from "./components/cloudflare-analytics-script";
+@@ -47,6 +48,7 @@
    VIEWER_EMBED_URL
  } from "./env.server";
  import { middleware } from "./middleware.server";
@@ -1721,23 +1775,48 @@ index 9b1a750..0701b15 100644
  import { getClientRules } from "./models/rule";
  import { steamCallbackUrl, viewerKey } from "./models/rule.server";
  import { getUserLoadouts } from "./models/user-loadout.server";
-@@ -102,6 +103,8 @@ export async function loader({ request }: LoaderFunctionArgs) {
+@@ -96,12 +98,16 @@
+   await middleware(request);
+   const session = await getSession(request.headers.get("Cookie"));
+   const user = await findRequestUser(request);
++  const isEditingPlayer = (await getEditedUserId(request)) !== undefined;
+   const ipCountry = request.headers.get("CF-IPCountry");
+   const { origin: appUrl, host: appSiteName } = new URL(
+     await steamCallbackUrl.get()
    );
    const clientRules = await getClientRules(user?.id);
    return data({
++    isEditingPlayer,
 +    // Only for who is signed in, so the list of players is not open to the web.
 +    players: user !== undefined ? await getOtherPlayers(user.id) : [],
      rules: {
        ...clientRules,
        assetsBaseUrl: nonEmptyString(ASSETS_BASE_URL),
+@@ -126,7 +132,8 @@
+         : {
+             ...user,
+             inventory:
+-              user.inventory !== null
++              // Never null while editing: the page would fill it with the admin's cached items.
++              user.inventory !== null || isEditingPlayer
+                 ? (
+                     await loadOrCreateUserInventory(user.id, user.inventory, {
+                       maxItems: clientRules.inventoryMaxItems,
+@@ -189,6 +196,7 @@
+           )}
+           <Console />
+           <SyncWarn />
++          <AdminEditBar />
+           {(header || inventory) && (
+             <ItemSelectorProvider>
+               {header && (
 diff --git a/app/routes/admin._index.tsx b/app/routes/admin._index.tsx
 new file mode 100644
-index 0000000..5d60bcd
 --- /dev/null
 +++ b/app/routes/admin._index.tsx
-@@ -0,0 +1,160 @@
+@@ -0,0 +1,199 @@
 +/*---------------------------------------------------------------------------------------------
-+ *  PixelSkins: every player, with a link to their inventory.
++ *  PixelSkins: every player, with links to their inventory and Steam profile, and a button to edit their skins.
 + *--------------------------------------------------------------------------------------------*/
 +
 +import { data, Form, Link, redirect } from "react-router";
@@ -1755,6 +1834,8 @@ index 0000000..5d60bcd
 +import { prisma } from "~/db.server";
 +import { middleware } from "~/middleware.server";
 +import { countItems } from "~/models/players.server";
++import { existsUser } from "~/models/user.server";
++import { commitSession, getSession } from "~/session.server";
 +import type { Route } from "./+types/admin._index";
 +
 +export const meta: Route.MetaFunction = () => [
@@ -1799,10 +1880,26 @@ index 0000000..5d60bcd
 +    throw data(null, { status: 404 });
 +  }
 +  const form = await request.formData();
-+  if (form.get("intent") === "sign-out") {
-+    throw redirect("/admin", {
-+      headers: { "Set-Cookie": await clearAdminCookie() }
++  const intent = form.get("intent");
++  if (intent === "edit") {
++    const userId = String(form.get("userId") ?? "");
++    if (!(await isAdminRequest(request)) || !(await existsUser(userId))) {
++      throw redirect("/admin");
++    }
++    const session = await getSession(request.headers.get("Cookie"));
++    session.set("editedUserId", userId);
++    throw redirect("/", {
++      headers: { "Set-Cookie": await commitSession(session) }
 +    });
++  }
++  if (intent === "stop-editing" || intent === "sign-out") {
++    const session = await getSession(request.headers.get("Cookie"));
++    session.unset("editedUserId");
++    const headers = new Headers({ "Set-Cookie": await commitSession(session) });
++    if (intent === "sign-out") {
++      headers.append("Set-Cookie", await clearAdminCookie());
++    }
++    throw redirect("/admin", { headers });
 +  }
 +  if (!(await consumeAdminLoginAttempt(request))) {
 +    return data({ error: "AdminTooManyAttempts" as const }, { status: 429 });
@@ -1858,7 +1955,7 @@ index 0000000..5d60bcd
 +        <h1 className="text-xl">
 +          {translate("AdminPlayers")} ({users.length})
 +        </h1>
-+        <Form method="post">
++        <Form method="post" reloadDocument>
 +          <ModalButton
 +            name="intent"
 +            type="submit"
@@ -1871,9 +1968,9 @@ index 0000000..5d60bcd
 +      </div>
 +      <ul className="flex flex-col gap-2">
 +        {users.map(({ avatar, id, itemCount, lastSeen, name }) => (
-+          <li key={id}>
++          <li className="flex gap-2" key={id}>
 +            <Link
-+              className="flex items-center gap-3 rounded-sm bg-neutral-900/80 p-3 transition hover:bg-neutral-800"
++              className="flex min-w-0 flex-1 items-center gap-3 rounded-sm bg-neutral-900/80 p-3 transition hover:bg-neutral-800"
 +              to={`/profiles/${id}`}
 +            >
 +              <img alt="" className="size-10 rounded-full" src={avatar} />
@@ -1890,6 +1987,27 @@ index 0000000..5d60bcd
 +                </span>
 +              </span>
 +            </Link>
++            <a
++              aria-label={`Steam: ${name}`}
++              className="flex items-center rounded-sm bg-neutral-900/80 px-4 text-sm transition hover:bg-neutral-800"
++              href={`https://steamcommunity.com/profiles/${id}`}
++              rel="noreferrer"
++              target="_blank"
++            >
++              Steam
++            </a>
++            <Form className="flex" method="post" reloadDocument>
++              <input name="userId" type="hidden" value={id} />
++              <button
++                aria-label={`${translate("AdminEdit")}: ${name}`}
++                className="rounded-sm bg-neutral-900/80 px-4 text-sm transition hover:bg-neutral-800"
++                name="intent"
++                type="submit"
++                value="edit"
++              >
++                {translate("AdminEdit")}
++              </button>
++            </Form>
 +          </li>
 +        ))}
 +      </ul>
@@ -2136,19 +2254,21 @@ index 2b1eeca..011a561 100644
    { value: "equipped", label: "Equipped" as const },
    { value: "newest", label: "Newest" as const },
 diff --git a/app/translations/brazilian.ts b/app/translations/brazilian.ts
-index 3c95fb2..fdc0370 100644
 --- a/app/translations/brazilian.ts
 +++ b/app/translations/brazilian.ts
-@@ -8,6 +8,16 @@ import { english } from "./english";
+@@ -8,6 +8,19 @@
  // prettier-ignore
  export const brazilian = {
    ...english,
++  AdminEdit: "Editar",
++  AdminEditing: "Editando o inventário de {1}",
 +  AdminItems: "{1} itens",
 +  AdminLastSeen: "Visto em {1}",
 +  AdminPassword: "Senha",
 +  AdminPlayers: "Jogadores",
 +  AdminSignIn: "Entrar",
 +  AdminSignOut: "Sair",
++  AdminStopEditing: "Parar de editar",
 +  AdminTooManyAttempts: "Muitas tentativas. Espere um minuto.",
 +  AdminWrongPassword: "Senha incorreta.",
 +  PlayersStripTitle: "Copie skins de",
@@ -2156,7 +2276,7 @@ index 3c95fb2..fdc0370 100644
    APIPageHeader: "API para programadores",
    ApplyKeychainHintMoveKeychain: /* csgo_brazilian.txt */"Clique em um chaveiro e arraste para reposicioná-lo na arma.",
    ApplyKeychainNextPosition: /* csgo_brazilian.txt */"Próxima posição",
-@@ -104,6 +114,12 @@ export const brazilian = {
+@@ -104,6 +117,12 @@
    EditorCancel: /* csgo_brazilian.txt */"Cancelar",
    EditorCopiedToClipboard: "Copiado",
    EditorCraft: "Criar",
@@ -2169,7 +2289,7 @@ index 3c95fb2..fdc0370 100644
    EditorHighlight: /* csgo_brazilian.txt */"Destaque",
    EditorHighlightPlaceholder: "Procurar destaque...",
    EditorKeychainEdit: /* csgo_brazilian.txt */"Editar",
-@@ -172,7 +188,7 @@ export const brazilian = {
+@@ -172,7 +191,7 @@
    HeaderCommunityLabel: "Comunidade",
    HeaderCraftCannotCraft: "Você não pode criar itens.",
    HeaderCraftInventoryFull: "Seu inventário está cheio.",
@@ -2178,7 +2298,7 @@ index 3c95fb2..fdc0370 100644
    HeaderInventoryLabel: "Inventário",
    HeaderLoadoutLabel: /* csgo_brazilian.txt */"Equipamento",
    HeaderSettingsLabel: "Configurações",
-@@ -184,6 +200,13 @@ export const brazilian = {
+@@ -184,6 +203,13 @@
    InspectUnboxingPayout: "{1} · Saldo {2}",
    InventoryApplyPatch: /* csgo_brazilian.txt */"Aplicar emblema",
    InventoryApplySticker: /* csgo_brazilian.txt */"Aplicar adesivo",
@@ -2192,7 +2312,7 @@ index 3c95fb2..fdc0370 100644
    InventoryFilterAgents: /* csgo_brazilian.txt */"Agentes",
    InventoryFilterAll: /* csgo_brazilian.txt */"Todos",
    InventoryFilterAllEquipment: /* csgo_brazilian.txt */"Todos os equipamentos",
-@@ -505,7 +528,7 @@ export const brazilian = {
+@@ -505,7 +531,7 @@
    SettingsGeneral: "Geral",
    SettingsHeader: "Configurações",
    SettingsHideFilters: "Ocultar Filtros",
@@ -2201,7 +2321,7 @@ index 3c95fb2..fdc0370 100644
    SettingsHideNewLabel: "Ocultar indicador de \"Novo!\" ao criar um item",
    SettingsHideUnlockFeed: "Ocultar notificações de itens raros",
    SettingsInventory: /* csgo_brazilian.txt */"Inventário",
-@@ -533,6 +556,9 @@ export const brazilian = {
+@@ -533,6 +559,9 @@
    StickerPickerRemoveConfirm: "Tem certeza de que deseja remover este adesivo?",
    StickerPickerSearchPlaceholder: "Procurar adesivo...",
    StickerScrapeLevel: /* csgo_brazilian.txt */"Nível de raspagem do adesivo",
@@ -2212,19 +2332,21 @@ index 3c95fb2..fdc0370 100644
    SyncErrorDesc: "Não foi possível sincronizar as suas mudanças.",
    SyncErrorTitle: "Erro de sincronização",
 diff --git a/app/translations/english.ts b/app/translations/english.ts
-index 2a2845c..595ded9 100644
 --- a/app/translations/english.ts
 +++ b/app/translations/english.ts
-@@ -5,6 +5,16 @@
+@@ -5,6 +5,19 @@
  
  // prettier-ignore
  export const english = {
++  AdminEdit: "Edit",
++  AdminEditing: "Editing the inventory of {1}",
 +  AdminItems: "{1} items",
 +  AdminLastSeen: "Last seen {1}",
 +  AdminPassword: "Password",
 +  AdminPlayers: "Players",
 +  AdminSignIn: "Sign in",
 +  AdminSignOut: "Sign out",
++  AdminStopEditing: "Stop editing",
 +  AdminTooManyAttempts: "Too many attempts. Wait a minute.",
 +  AdminWrongPassword: "Wrong password.",
 +  PlayersStripTitle: "Copy skins from",
@@ -2232,7 +2354,7 @@ index 2a2845c..595ded9 100644
  
    APIPageHeader: "API for programmers",
    ApplyKeychainHintMoveKeychain: /* csgo_english.txt */"Click and drag the keychain to move it on the weapon",
-@@ -105,6 +115,12 @@ export const english = {
+@@ -105,6 +118,12 @@
    EditorCancel: /* csgo_english.txt */"Cancel",
    EditorCopiedToClipboard: "Copied to the clipboard",
    EditorCraft: "Craft",
@@ -2245,7 +2367,7 @@ index 2a2845c..595ded9 100644
    EditorHighlight: /* csgo_english.txt */"Highlight",
    EditorHighlightPlaceholder: "Search highlight...",
    EditorKeychainEdit: /* csgo_english.txt */"Edit",
-@@ -175,7 +191,7 @@ export const english = {
+@@ -175,7 +194,7 @@
    HeaderCommunityLabel: "Community",
    HeaderCraftCannotCraft: "You cannot craft.",
    HeaderCraftInventoryFull: "Your inventory is full.",
@@ -2254,7 +2376,7 @@ index 2a2845c..595ded9 100644
    HeaderInventoryLabel: "Inventory",
    HeaderLoadoutLabel: /* csgo_english.txt */"Loadout",
    HeaderSettingsLabel: "Settings",
-@@ -187,6 +203,13 @@ export const english = {
+@@ -187,6 +206,13 @@
    InspectUnboxingPayout: "{1} · Balance {2}",
    InventoryApplyPatch: /* csgo_english.txt */"Apply Patch",
    InventoryApplySticker: /* csgo_english.txt */"Apply Sticker",
@@ -2268,7 +2390,7 @@ index 2a2845c..595ded9 100644
    InventoryFilterAgents: /* csgo_english.txt */"Agents",
    InventoryFilterAll: /* csgo_english.txt */"All",
    InventoryFilterAllEquipment: /* csgo_english.txt */"All Equipment",
-@@ -566,6 +589,9 @@ export const english = {
+@@ -566,6 +592,9 @@
    StickerPickerReorder: "Drag to reorder",
    StickerPickerSearchPlaceholder: "Search sticker...",
    StickerScrapeLevel: /* csgo_english.txt */"Sticker Scrape Level",
@@ -2279,19 +2401,21 @@ index 2a2845c..595ded9 100644
    SyncErrorDesc: "An error occurred while syncing your changes.",
    SyncErrorTitle: "Sync Error",
 diff --git a/app/translations/portuguese.ts b/app/translations/portuguese.ts
-index 7e26099..5c2dd00 100644
 --- a/app/translations/portuguese.ts
 +++ b/app/translations/portuguese.ts
-@@ -8,6 +8,16 @@ import { english } from "./english";
+@@ -8,6 +8,19 @@
  // prettier-ignore
  export const portuguese = {
    ...english,
++  AdminEdit: "Editar",
++  AdminEditing: "A editar o inventário de {1}",
 +  AdminItems: "{1} itens",
 +  AdminLastSeen: "Visto em {1}",
 +  AdminPassword: "Palavra-passe",
 +  AdminPlayers: "Jogadores",
 +  AdminSignIn: "Entrar",
 +  AdminSignOut: "Sair",
++  AdminStopEditing: "Parar de editar",
 +  AdminTooManyAttempts: "Demasiadas tentativas. Espera um minuto.",
 +  AdminWrongPassword: "Palavra-passe incorreta.",
 +  PlayersStripTitle: "Copia skins de",
@@ -2299,7 +2423,7 @@ index 7e26099..5c2dd00 100644
    APIPageHeader: "API para programadores",
    ApplyKeychainHintMoveKeychain: /* csgo_portuguese.txt */"Clica num amuleto e arrasta-o para o deslocares na arma",
    ApplyKeychainNextPosition: /* csgo_portuguese.txt */"Posição seguinte",
-@@ -104,6 +114,12 @@ export const portuguese = {
+@@ -104,6 +117,12 @@
    EditorCancel: /* csgo_portuguese.txt */"Cancelar",
    EditorCopiedToClipboard: "Copiado para a área de transferência",
    EditorCraft: "Criar",
@@ -2312,7 +2436,7 @@ index 7e26099..5c2dd00 100644
    EditorHighlight: /* csgo_portuguese.txt */"Destaque",
    EditorHighlightPlaceholder: "Procurar destaque...",
    EditorKeychainEdit: /* csgo_portuguese.txt */"Editar",
-@@ -172,7 +188,7 @@ export const portuguese = {
+@@ -172,7 +191,7 @@
    HeaderCommunityLabel: "Comunidade",
    HeaderCraftCannotCraft: "Não podes criar.",
    HeaderCraftInventoryFull: "O teu inventário está cheio.",
@@ -2321,7 +2445,7 @@ index 7e26099..5c2dd00 100644
    HeaderInventoryLabel: "Inventário",
    HeaderLoadoutLabel: /* csgo_portuguese.txt */"Equipamento",
    HeaderSettingsLabel: "Configurações",
-@@ -184,6 +200,13 @@ export const portuguese = {
+@@ -184,6 +203,13 @@
    InspectUnboxingPayout: "{1} · Saldo {2}",
    InventoryApplyPatch: /* csgo_portuguese.txt */"Aplicar emblema",
    InventoryApplySticker: /* csgo_portuguese.txt */"Aplicar autocolante",
@@ -2335,7 +2459,7 @@ index 7e26099..5c2dd00 100644
    InventoryFilterAgents: /* csgo_portuguese.txt */"Agentes",
    InventoryFilterAll: /* csgo_portuguese.txt */"Todos",
    InventoryFilterAllEquipment: /* csgo_portuguese.txt */"Todo o equipamento",
-@@ -505,7 +528,7 @@ export const portuguese = {
+@@ -505,7 +531,7 @@
    SettingsGeneral: "Geral",
    SettingsHeader: "Definições",
    SettingsHideFilters: "Ocultar filtros",
@@ -2344,7 +2468,7 @@ index 7e26099..5c2dd00 100644
    SettingsHideNewLabel: "Ocultar etiqueta \"Novo!\" ao criar um item",
    SettingsHideUnlockFeed: "Ocultar notificações de itens raros",
    SettingsInventory: /* csgo_portuguese.txt */"Inventário",
-@@ -533,6 +556,9 @@ export const portuguese = {
+@@ -533,6 +559,9 @@
    StickerPickerRemoveConfirm: "Tens a certeza de que queres remover este autocolante?",
    StickerPickerSearchPlaceholder: "Procurar autocolante...",
    StickerScrapeLevel: /* csgo_portuguese.txt */"Nível de raspagem do autocolante",
@@ -3129,3 +3253,231 @@ index 9b77988..1f54fe4 100644
      const files = readdirSync(SOUNDS_DIRECTORY, { recursive: true })
        .map(String)
        .filter((file) => file.endsWith(".wav"));
+diff --git a/app/components/hooks/use-settings-groups.ts b/app/components/hooks/use-settings-groups.ts
+--- a/app/components/hooks/use-settings-groups.ts
++++ b/app/components/hooks/use-settings-groups.ts
+@@ -65,6 +65,10 @@
+   label: string;
+ };
+ 
++function languageRank(name: string) {
++  return name === "english" ? 0 : name === "brazilian" ? 1 : 2;
++}
++
+ export function useSettingsGroups(): SettingsGroup[] {
+   const translate = useTranslate();
+   const { appShowUnlockFeed, viewerEnabled } = useRules();
+@@ -73,11 +77,14 @@
+   const stats = useRouteLoaderData<typeof settingsLoader>(
+     "routes/settings._index"
+   )?.stats;
+-  const languageOptions = languages.map(({ countries, name }) => ({
+-    image: `/images/flags/${countries[0].toUpperCase()}.svg`,
+-    label: translate(`Language$${name}`),
+-    value: name
+-  }));
++  // PixelSkins: English and Brazilian Portuguese come first; the sort keeps the others in order.
++  const languageOptions = languages
++    .map(({ countries, name }) => ({
++      image: `/images/flags/${countries[0].toUpperCase()}.svg`,
++      label: translate(`Language$${name}`),
++      value: name
++    }))
++    .sort((a, b) => languageRank(a.value) - languageRank(b.value));
+ 
+   const groups: (Omit<SettingsGroup, "fields"> & {
+     fields: (SettingsGroupField | false)[];
+diff --git a/app/auth.server.ts b/app/auth.server.ts
+--- a/app/auth.server.ts
++++ b/app/auth.server.ts
+@@ -6,6 +6,7 @@
+ import { redirect } from "react-router";
+ import { Authenticator } from "remix-auth";
+ import { getSession } from "~/session.server";
++import { isAdminRequest } from "./admin.server";
+ import { ApiStrategy } from "./api-strategy.server";
+ import { findUniqueUser } from "./models/user.server";
+ import { SteamStrategy } from "./steam-strategy.server";
+@@ -17,7 +18,8 @@
+   }
+ });
+ 
+-export async function getUserIdFromRequest(request: Request) {
++/** PixelSkins: who signed in with Steam, even while an admin edits another player. */
++export async function getSignedInUserId(request: Request) {
+   const session = await getSession(request.headers.get("cookie"));
+   const userId = session.get("userId") as unknown;
+   if (typeof userId !== "string") {
+@@ -26,6 +28,20 @@
+   return userId;
+ }
+ 
++/** PixelSkins: the player an admin is editing. Only counts while the admin login is valid. */
++export async function getEditedUserId(request: Request) {
++  const session = await getSession(request.headers.get("cookie"));
++  const userId = session.get("editedUserId") as unknown;
++  if (typeof userId !== "string" || !(await isAdminRequest(request))) {
++    return undefined;
++  }
++  return userId;
++}
++
++export async function getUserIdFromRequest(request: Request) {
++  return (await getEditedUserId(request)) ?? (await getSignedInUserId(request));
++}
++
+ export async function findRequestUser(request: Request) {
+   try {
+     const userId = await getUserIdFromRequest(request);
+diff --git a/app/middleware.server.ts b/app/middleware.server.ts
+--- a/app/middleware.server.ts
++++ b/app/middleware.server.ts
+@@ -3,14 +3,14 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
+-import { getUserIdFromRequest } from "./auth.server";
++import { getSignedInUserId } from "./auth.server";
+ import { removeTrailingDots } from "./middlewares/remove-trailing-dots.server";
+ import { removeTrailingSlashes } from "./middlewares/remove-trailing-slashes.server";
+ import { touchLastSeen } from "./models/user.server";
+ import { setMonitoringUser } from "./monitoring.server";
+ 
+ export async function middleware(request: Request, userId?: string) {
+-  userId ??= await getUserIdFromRequest(request);
++  userId ??= await getSignedInUserId(request);
+   await removeTrailingDots(request);
+   await removeTrailingSlashes(request);
+   if (userId !== undefined) {
+diff --git a/app/routes/api.action.preferences._index.tsx b/app/routes/api.action.preferences._index.tsx
+--- a/app/routes/api.action.preferences._index.tsx
++++ b/app/routes/api.action.preferences._index.tsx
+@@ -6,7 +6,7 @@
+ import { redirect } from "react-router";
+ import { z } from "zod";
+ import { api } from "~/api.server";
+-import { getUserIdFromRequest } from "~/auth.server";
++import { getSignedInUserId } from "~/auth.server";
+ import { isValidLanguage } from "~/data/languages";
+ import { middleware } from "~/middleware.server";
+ import {
+@@ -25,7 +25,7 @@
+ 
+ export const loader = api(async ({ request }: Route.LoaderArgs) => {
+   await middleware(request);
+-  const userId = await getUserIdFromRequest(request);
++  const userId = await getSignedInUserId(request);
+   if (!userId) {
+     return redirect("/");
+   }
+@@ -56,7 +56,7 @@
+   if (request.method !== "POST") {
+     throw methodNotAllowed;
+   }
+-  const userId = await getUserIdFromRequest(request);
++  const userId = await getSignedInUserId(request);
+   const preferences = z
+     .object({
+       background: z
+diff --git a/app/routes/api.action.resync._index.tsx b/app/routes/api.action.resync._index.tsx
+--- a/app/routes/api.action.resync._index.tsx
++++ b/app/routes/api.action.resync._index.tsx
+@@ -14,6 +14,7 @@
+ 
+ export type ApiActionResyncData = {
+   syncedAt: number;
++  userId: string;
+   inventory: string | null;
+   loadouts: UserLoadouts;
+ };
+@@ -23,6 +24,7 @@
+   const { id: userId, syncedAt, inventory } = await requireUser(request);
+   return Response.json({
+     syncedAt: syncedAt.getTime(),
++    userId,
+     inventory,
+     loadouts: await getUserLoadouts(userId)
+   } satisfies ApiActionResyncData);
+diff --git a/app/components/sync-indicator.tsx b/app/components/sync-indicator.tsx
+--- a/app/components/sync-indicator.tsx
++++ b/app/components/sync-indicator.tsx
+@@ -18,7 +18,8 @@
+   useAppContext,
+   useInventory,
+   useRules,
+-  useTranslate
++  useTranslate,
++  useUser
+ } from "./app-context";
+ import { FillSpinner } from "./fill-spinner";
+ import { Modal, ModalHeader } from "./modal";
+@@ -29,6 +30,7 @@
+   const { inventoryMaxItems, inventoryStorageUnitMaxItems } = useRules();
+   const [, setInventory] = useInventory();
+   const { setLoadouts } = useAppContext();
++  const user = useUser();
+   const [opacity, setOpacity] = useState(0);
+   const [showSyncErrorModal, setShowSyncErrorModal] = useState(false);
+   const [disableContinueButton, setDisableContinueButton] = useState(false);
+@@ -47,9 +49,15 @@
+     async function handleSyncError() {
+       setDisableContinueButton(true);
+       setShowSyncErrorModal(true);
+-      const { syncedAt, inventory, loadouts } = await retryOnNetworkError(() =>
+-        getJson<ApiActionResyncData>(ApiActionResyncUrl)
+-      );
++      const { syncedAt, inventory, loadouts, userId } =
++        await retryOnNetworkError(() =>
++          getJson<ApiActionResyncData>(ApiActionResyncUrl)
++        );
++      // PixelSkins: an admin started or stopped editing a player in another tab.
++      if (user !== undefined && userId !== user.id) {
++        window.location.reload();
++        return;
++      }
+       const resyncedInventory = loadOrCreateInventory(inventory, {
+         maxItems: inventoryMaxItems,
+         storageUnitMaxItems: inventoryStorageUnitMaxItems
+diff --git a/app/components/admin-edit-bar.tsx b/app/components/admin-edit-bar.tsx
+new file mode 100644
+--- /dev/null
++++ b/app/components/admin-edit-bar.tsx
+@@ -0,0 +1,38 @@
++/*---------------------------------------------------------------------------------------------
++ *  PixelSkins: shown on every page while an admin edits another player's inventory.
++ *--------------------------------------------------------------------------------------------*/
++
++import { Form } from "react-router";
++import { useAppContext, useTranslate } from "./app-context";
++import { ModalButton } from "./modal-button";
++
++export function AdminEditBar() {
++  const translate = useTranslate();
++  const { isEditingPlayer, user } = useAppContext();
++
++  if (!isEditingPlayer || user === undefined) {
++    return null;
++  }
++
++  // reloadDocument: the inventory on the page is only read when it loads.
++  return (
++    <Form
++      action="/admin?index"
++      className="font-display flex flex-wrap items-center justify-center gap-x-4 gap-y-2 bg-red-900 px-4 py-2 text-sm text-white"
++      method="post"
++      reloadDocument
++    >
++      <span className="min-w-0 truncate" role="status">
++        {translate("AdminEditing", user.name)}
++      </span>
++      <ModalButton
++        name="intent"
++        type="submit"
++        value="stop-editing"
++        variant="secondary"
++      >
++        {translate("AdminStopEditing")}
++      </ModalButton>
++    </Form>
++  );
++}
