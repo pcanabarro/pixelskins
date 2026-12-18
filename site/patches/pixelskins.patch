@@ -2840,10 +2840,10 @@ index 765296b..acd7a50 100644
  }
 diff --git a/app/components/craft-equip-button.tsx b/app/components/craft-equip-button.tsx
 new file mode 100644
-index 0000000..259182b
+index 0000000..8fbaada
 --- /dev/null
 +++ b/app/components/craft-equip-button.tsx
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,100 @@
 +import {
 +  autoUpdate,
 +  flip,
@@ -2889,19 +2889,24 @@ index 0000000..259182b
 +    useRole(context)
 +  ]);
 +
-+  if (item.teams === undefined) {
++  const ct = item.teams?.includes(CS2Team.CT) ?? true;
++  const t = item.teams?.includes(CS2Team.T) ?? true;
++  // PixelSkins: only show the CT / T / CT + T picker when there is a real
++  // choice. Items for one side only (e.g. USP-S is CT only) are equipped on
++  // that side right away.
++  if (item.teams === undefined || !ct || !t) {
++    const target: EquipTarget =
++      ct && !t ? CS2Team.CT : t && !ct ? CS2Team.T : "all";
 +    return (
 +      <ModalButton
 +        disabled={disabled}
 +        variant="primary"
-+        onClick={() => onEquip("all")}
++        onClick={() => onEquip(target)}
 +      >
 +        {label}
 +      </ModalButton>
 +    );
 +  }
-+  const ct = item.teams.includes(CS2Team.CT);
-+  const t = item.teams.includes(CS2Team.T);
 +  return (
 +    <>
 +      <ModalButton
@@ -2921,28 +2926,16 @@ index 0000000..259182b
 +            {...getFloatingProps()}
 +            aria-label={label}
 +          >
-+            <button
-+              type="button"
-+              disabled={!ct || !t}
-+              onClick={() => onEquip("all")}
-+            >
++            <button type="button" onClick={() => onEquip("all")}>
 +              <span>{translate("EditorEquipBoth")}</span>
 +              <span className="px-both-teams">
 +                <b>CT</b> + <b>T</b>
 +              </span>
 +            </button>
-+            <button
-+              type="button"
-+              disabled={!ct}
-+              onClick={() => onEquip(CS2Team.CT)}
-+            >
++            <button type="button" onClick={() => onEquip(CS2Team.CT)}>
 +              CT
 +            </button>
-+            <button
-+              type="button"
-+              disabled={!t}
-+              onClick={() => onEquip(CS2Team.T)}
-+            >
++            <button type="button" onClick={() => onEquip(CS2Team.T)}>
 +              T
 +            </button>
 +          </div>
