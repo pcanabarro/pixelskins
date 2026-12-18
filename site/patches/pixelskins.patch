@@ -69,10 +69,9 @@ index 0000000..b322017
 +  return await adminCookie.serialize("", { maxAge: 0 });
 +}
 diff --git a/app/components/app-context.tsx b/app/components/app-context.tsx
-index ef78549..fafb8ef 100644
 --- a/app/components/app-context.tsx
 +++ b/app/components/app-context.tsx
-@@ -37,6 +37,7 @@ import {
+@@ -37,6 +37,7 @@
    getCharmDetachmentsToDisplay,
    getFreeItemsToDisplay
  } from "~/shared/inventory";
@@ -80,15 +79,41 @@ index ef78549..fafb8ef 100644
  import {
    EquippedInventory,
    createEquippedInventory
-@@ -121,6 +122,7 @@ export function useEquippedInventory() {
+@@ -121,6 +122,8 @@
  
  export function AppProvider({
    children,
++  isEditingPlayer,
 +  players,
    preferences,
    rules,
    user
-@@ -234,6 +236,9 @@ export function AppProvider({
+@@ -182,8 +185,11 @@
+   }, [rules.viewer]);
+ 
+   useEffect(() => {
+-    cacheInventoryData(inventory.stringify());
+-  }, [inventory]);
++    // PixelSkins: this cache belongs to the admin, not to the player being edited.
++    if (!isEditingPlayer) {
++      cacheInventoryData(inventory.stringify());
++    }
++  }, [inventory, isEditingPlayer]);
+ 
+   useEffect(() => {
+     if (user !== undefined) {
+@@ -202,7 +208,9 @@
+           );
+         }
+       }
+-      cacheAuthenticatedUserId(user.id);
++      if (!isEditingPlayer) {
++        cacheAuthenticatedUserId(user.id);
++      }
+       sync.syncedAt = user.syncedAt.getTime();
+     }
+   }, [user]);
+@@ -234,6 +242,9 @@
      ]
    );
  
@@ -98,7 +123,7 @@ index ef78549..fafb8ef 100644
    const items = useMemo(
      () =>
        (preferences.hideFilters
-@@ -243,19 +248,19 @@ export function AppProvider({
+@@ -243,19 +254,19 @@
          inventory
            .getAll()
            .filter(
@@ -122,7 +147,11 @@ index ef78549..fafb8ef 100644
        preferences.hideFilters,
        inventoryFilter.sortItems
      ]
-@@ -271,6 +276,7 @@ export function AppProvider({
+@@ -268,9 +279,11 @@
+         equipped,
+         inventory,
+         inventoryFilter,
++        isEditingPlayer,
          items,
          loadouts,
          translation: translation,
@@ -262,27 +291,30 @@ index 958f419..9112006 100644
    });
  });
 diff --git a/app/components/craft-new.tsx b/app/components/craft-new.tsx
-index aa76c8d..ac62c83 100644
+index aa76c8d..b3c56ba 100644
 --- a/app/components/craft-new.tsx
 +++ b/app/components/craft-new.tsx
-@@ -8,6 +8,7 @@ import { useState } from "react";
+@@ -8,8 +8,10 @@ import { useState } from "react";
  import { toArrayIf } from "~/shared/misc";
  import { useInventory, useRules, useTranslate } from "./app-context";
  import { useCraftItemFilter } from "./hooks/use-item-hide-filters";
 +import { useIsCraftEquippable } from "./hooks/use-is-craft-equippable";
  import { EditorActions } from "./editor-actions";
  import { ItemEditor, ItemEditorAttributes } from "./item-editor";
++import { CraftEquipButton, type EquipTarget } from "./craft-equip-button";
  import { ModalButton } from "./modal-button";
-@@ -19,7 +20,7 @@ export function CraftNew({
+ 
+ export function CraftNew({
+@@ -19,7 +21,7 @@ export function CraftNew({
  }: {
    item: CS2EconomyItem;
    onClose: () => void;
 -  onSubmit: (attributes: ItemEditorAttributes) => void;
-+  onSubmit: (attributes: ItemEditorAttributes, equip?: boolean) => void;
++  onSubmit: (attributes: ItemEditorAttributes, equip?: EquipTarget) => void;
  }) {
    const translate = useTranslate();
    const {
-@@ -53,6 +54,7 @@ export function CraftNew({
+@@ -53,6 +55,7 @@ export function CraftNew({
    const [attributes, setAttributes] = useState<ItemEditorAttributes>();
    const filterStickerOrPatch = useCraftItemFilter({ attachment: true });
    const isItemCraftable = useCraftItemFilter();
@@ -290,12 +322,12 @@ index aa76c8d..ac62c83 100644
  
    const inventoryMaxQuantity = inventoryMaxItems - inventory.size();
    const maxQuantity = Math.min(
-@@ -90,12 +92,15 @@ export function CraftNew({
+@@ -90,12 +93,15 @@ export function CraftNew({
    const isHideKeychains =
      !craftAllowKeychains || craftHideType.includes(CS2ItemType.Keychain);
  
 -  function handleSubmit() {
-+  function handleSubmit(equip = false) {
++  function handleSubmit(equip?: EquipTarget) {
      if (attributes !== undefined) {
 -      onSubmit(attributes);
 +      onSubmit(attributes, equip);
@@ -308,7 +340,7 @@ index aa76c8d..ac62c83 100644
    return (
      <>
        <ItemEditor
-@@ -134,14 +139,18 @@ export function CraftNew({
+@@ -134,14 +140,17 @@ export function CraftNew({
          />
          <ModalButton
            children={translate("EditorCraft")}
@@ -324,34 +356,35 @@ index aa76c8d..ac62c83 100644
 +          variant={isEquippable ? "secondary" : "primary"}
          />
 +        {isEquippable && (
-+          <ModalButton
-+            children={translate("EditorCraftAndEquip")}
++          <CraftEquipButton
++            item={item}
 +            disabled={isSubmitDisabled}
-+            onClick={() => handleSubmit(true)}
-+            variant="primary"
++            onEquip={handleSubmit}
 +          />
 +        )}
        </EditorActions>
      </>
    );
 diff --git a/app/components/craft-view.tsx b/app/components/craft-view.tsx
-index 9365f3b..77cfc16 100644
+index 9365f3b..f08d8dc 100644
 --- a/app/components/craft-view.tsx
 +++ b/app/components/craft-view.tsx
-@@ -7,6 +7,7 @@ import { CS2EconomyItem, CS2InventoryItem } from "@ianlucas/cs2-lib";
+@@ -7,7 +7,9 @@ import { CS2EconomyItem, CS2InventoryItem } from "@ianlucas/cs2-lib";
  import { useState } from "react";
  import { useInventory, useTranslate } from "./app-context";
  import { useCraftItemFilter } from "./hooks/use-item-hide-filters";
 +import { useIsCraftEquippable } from "./hooks/use-is-craft-equippable";
  import { ItemEditor, ItemEditorAttributes } from "./item-editor";
++import { CraftEquipButton, type EquipTarget } from "./craft-equip-button";
  import { ModalButton } from "./modal-button";
  
-@@ -17,16 +18,17 @@ export function CraftView({
+ export function CraftView({
+@@ -17,16 +19,17 @@ export function CraftView({
  }: {
    item: CS2InventoryItem | CS2EconomyItem;
    onClose: () => void;
 -  onSubmit: (attributes: ItemEditorAttributes) => void;
-+  onSubmit: (attributes: ItemEditorAttributes, equip?: boolean) => void;
++  onSubmit: (attributes: ItemEditorAttributes, equip?: EquipTarget) => void;
  }) {
    const translate = useTranslate();
    const [inventory] = useInventory();
@@ -360,14 +393,14 @@ index 9365f3b..77cfc16 100644
 +  const isEquippable = useIsCraftEquippable(item);
  
 -  function handleSubmit() {
-+  function handleSubmit(equip = false) {
++  function handleSubmit(equip?: EquipTarget) {
      if (attributes !== undefined) {
 -      onSubmit(attributes);
 +      onSubmit(attributes, equip);
      }
    }
  
-@@ -47,9 +49,17 @@ export function CraftView({
+@@ -47,9 +50,16 @@ export function CraftView({
          <ModalButton
            children={translate("EditorCraft")}
            disabled={!isItemCraftable(item) || inventory.isFull()}
@@ -377,11 +410,10 @@ index 9365f3b..77cfc16 100644
 +          variant={isEquippable ? "secondary" : "primary"}
          />
 +        {isEquippable && (
-+          <ModalButton
-+            children={translate("EditorCraftAndEquip")}
++          <CraftEquipButton
++            item={item}
 +            disabled={!isItemCraftable(item) || inventory.isFull()}
-+            onClick={() => handleSubmit(true)}
-+            variant="primary"
++            onEquip={handleSubmit}
 +          />
 +        )}
        </div>
@@ -453,10 +485,9 @@ index 0000000..ba515ae
 +  );
 +}
 diff --git a/app/components/footer.tsx b/app/components/footer.tsx
-index ceb93b2..53636ad 100644
 --- a/app/components/footer.tsx
 +++ b/app/components/footer.tsx
-@@ -7,6 +7,7 @@ import { ClientOnly } from "remix-utils/client-only";
+@@ -7,6 +7,7 @@
  import { DEFAULT_APP_FOOTER_NAME } from "~/app-defaults";
  import { isOurHostname } from "~/shared/misc";
  import { useRules } from "./app-context";
@@ -464,7 +495,19 @@ index ceb93b2..53636ad 100644
  
  export function Footer() {
    const { appFooterName } = useRules();
-@@ -62,6 +63,7 @@ export function Footer() {
+@@ -52,16 +53,17 @@
+             <div className="text-center text-[10px]">
+               powered by{" "}
+               <a
+-                href="https://github.com/ianlucas/cs2-inventory-simulator"
++                href="https://github.com/pcanabarro/pixelskins"
+                 className="underline hover:text-blue-500"
+                 target="_blank"
+               >
+-                Inventory Simulator
++                PixelSkins
+               </a>
+             </div>
            )
          }
        />
@@ -473,7 +516,7 @@ index ceb93b2..53636ad 100644
    );
  }
 diff --git a/app/components/header.tsx b/app/components/header.tsx
-index 7eefa5e..c91a123 100644
+index 7eefa5e..7763ee9 100644
 --- a/app/components/header.tsx
 +++ b/app/components/header.tsx
 @@ -8,7 +8,6 @@ import {
@@ -488,7 +531,7 @@ index 7eefa5e..c91a123 100644
  import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
  import { useToggle } from "@uidotdev/usehooks";
  import clsx from "clsx";
-+import { Link } from "react-router";
++import { Link, useMatch } from "react-router";
  import { useCraftFilterRules } from "~/components/hooks/use-craft-filter-rules";
  import { useCssHeightVariable } from "~/components/hooks/use-css-height-variable";
  import { useIsDesktop } from "~/components/hooks/use-is-desktop";
@@ -530,7 +573,7 @@ index 7eefa5e..c91a123 100644
    const { appHideLogo, appHideAuth, appShowCommunity } = useRules();
    const ref = useCssHeightVariable<HTMLDivElement>("--header-height");
  
-@@ -59,6 +65,12 @@ export function Header({
+@@ -59,10 +65,22 @@ export function Header({
      toggleIsMenuOpen(false);
    }
  
@@ -543,7 +586,17 @@ index 7eefa5e..c91a123 100644
    const isInventoryFull = inventory.isFull();
    const cannotCraftItems =
      ECONOMY_ITEM_FILTERS.filter(craftFilter).length === 0;
-@@ -74,14 +86,30 @@ export function Header({
+   const isCraftDisabled = isInventoryFull || cannotCraftItems;
++  const isLoadout = useMatch("/loadout") !== null;
++  const craftDisabledText = !isCraftDisabled
++    ? undefined
++    : isInventoryFull
++      ? translate("HeaderCraftInventoryFull")
++      : translate("HeaderCraftCannotCraft");
+ 
+   const isSelectingAnItem = itemSelector !== undefined;
+ 
+@@ -74,14 +92,24 @@ export function Header({
        )}
        ref={ref}
      >
@@ -562,15 +615,9 @@ index 7eefa5e..c91a123 100644
 +              <Logo className="h-8" />
 +            </Link>
 +          )}
-+          {profile === undefined && (
++          {profile === undefined && !showInventoryFilter && !isLoadout && (
 +            <SkinChangeLink
-+              disabledText={
-+                !isCraftDisabled
-+                  ? undefined
-+                  : isInventoryFull
-+                    ? translate("HeaderCraftInventoryFull")
-+                    : translate("HeaderCraftCannotCraft")
-+              }
++              disabledText={craftDisabledText}
 +              onClick={closeMenu}
 +            />
 +          )}
@@ -601,15 +648,25 @@ index 7eefa5e..c91a123 100644
                {profile === undefined && (
                  <HeaderLink
                    className="max-w-30"
-@@ -130,6 +141,7 @@ export function Header({
+@@ -130,6 +141,17 @@ export function Header({
                    tabSound="tab_mainmenu_loadout"
                  />
                )}
++              {isLoadout && (
++                <HeaderLink
++                  to="/craft"
++                  preventScrollReset
++                  disabled={isCraftDisabled}
++                  disabledText={craftDisabledText}
++                  label={`+ ${translate("InventoryAddSkin")}`}
++                  onClick={closeMenu}
++                />
++              )}
 +              {isDesktop && showInventoryFilter && <DefaultItemsToggle />}
                {appShowCommunity && (
                  <HeaderLink
                    className="max-w-30"
-@@ -162,6 +174,9 @@ export function Header({
+@@ -162,6 +184,9 @@ export function Header({
                ) : (
                  <>
                    <div className="gap-2 lg:flex lg:flex-1 lg:items-center lg:justify-end">
@@ -619,7 +676,7 @@ index 7eefa5e..c91a123 100644
                      {!appHideAuth && (
                        <HeaderLink
                          collapsed={isDesktop}
-@@ -196,9 +211,9 @@ export function Header({
+@@ -196,9 +221,9 @@ export function Header({
        {profile !== undefined && (
          <ProfileUser avatar={profile.avatar} name={profile.name} />
        )}
@@ -803,18 +860,22 @@ index 0000000..c1846f3
 +  );
 +}
 diff --git a/app/components/hooks/use-item-picker-state.ts b/app/components/hooks/use-item-picker-state.ts
-index 9f40b32..b90a5cc 100644
+index 9f40b32..239b9d2 100644
 --- a/app/components/hooks/use-item-picker-state.ts
 +++ b/app/components/hooks/use-item-picker-state.ts
-@@ -5,6 +5,7 @@
+@@ -4,7 +4,10 @@
+  *--------------------------------------------------------------------------------------------*/
  
  import { CS2EconomyItem } from "@ianlucas/cs2-lib";
- import { useMemo, useState } from "react";
+-import { useMemo, useState } from "react";
++import { fetchItemTranslationMap } from "~/translation-api.client";
++import { usePreferences } from "../app-context";
++import { useEffect, useMemo, useState } from "react";
 +import { useSearchParams } from "react-router";
  import { isNewItem } from "~/shared/economy";
  import {
    ECONOMY_ITEM_FILTERS,
-@@ -13,6 +14,7 @@ import {
+@@ -13,11 +16,16 @@ import {
    getBaseItems,
    getPaidItems
  } from "~/shared/economy-filters";
@@ -822,20 +883,131 @@ index 9f40b32..b90a5cc 100644
  import { useCraftFilterRules } from "./use-craft-filter-rules";
  import { useInput } from "./use-input";
  import { ItemClickHandler } from "../item-button";
-@@ -39,8 +41,12 @@ export function useItemPickerState({
+ import { useCraftItemFilter } from "./use-item-hide-filters";
+ 
++function normalize(value: string) {
++  return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
++}
++
+ export type ItemPickerState = ReturnType<typeof useItemPickerState>;
+ 
+ export function useItemPickerState({
+@@ -39,12 +47,33 @@ export function useItemPickerState({
        return categoryFilter(filter);
      });
    }, []);
 +  // PixelSkins: opens on the category chosen in the inventory.
 +  const [searchParams] = useSearchParams();
-+  const start = INVENTORY_CATEGORY_CRAFT[searchParams.get("category") ?? ""];
++  const start =
++    INVENTORY_CATEGORY_CRAFT[searchParams.get("category") ?? ""] ?? "Knife";
    const [filter, setFilter] = useState(
 -    categories[categories[0].isNewItems ? 1 : 0]
 +    categories.find(({ label }) => label === start) ??
-+      categories[categories[0].isNewItems ? 1 : 0]
++      categories.find((c) => !c.isNewItems) ??
++      categories[0]
    );
-   const [model, setModel] = useState<string | undefined>();
+-  const [model, setModel] = useState<string | undefined>();
++  const [model, setModel] = useState<CS2EconomyItem>();
    const [query, setQuery] = useInput("");
+ 
++  const { language, itemLanguage } = usePreferences();
++  const [english, setEnglish] =
++    useState<Awaited<ReturnType<typeof fetchItemTranslationMap>>>();
++  const needsEnglish =
++    (itemLanguage ?? language) !== "english" && query.trim() !== "" && !english;
++  useEffect(() => {
++    if (needsEnglish) {
++      // Localized names remain searchable if the optional English file is unavailable.
++      fetchItemTranslationMap("english")
++        .then(setEnglish)
++        .catch(() => {});
++    }
++  }, [needsEnglish]);
++  const words = normalize(query.trim()).split(/\s+/);
++
+   function reset() {
+     setQuery("");
+     setModel(undefined);
+@@ -60,7 +89,7 @@ export function useItemPickerState({
+       return onPickItem(item, image);
+     }
+     setQuery("");
+-    setModel(item.modelKey);
++    setModel(item);
+   };
+ 
+   function filterItem(item: CS2EconomyItem) {
+@@ -71,18 +100,13 @@ export function useItemPickerState({
+     if (item.isDefault && item.isKeychain()) {
+       return false;
+     }
+-    if (query.length < 2) {
++    if (!query.trim()) {
+       return true;
+     }
+-    return query
+-      .toLocaleLowerCase()
+-      .split(" ")
+-      .every(
+-        (word) =>
+-          name.toLocaleLowerCase().includes(word) ||
+-          alternateName?.toLocaleLowerCase().includes(word) ||
+-          false
+-      );
++    const text = normalize(
++      [name, alternateName, english?.[item.id]?.name].join(" ")
++    );
++    return words.every((word) => text.includes(word));
+   }
+ 
+   const items = useMemo(() => {
+@@ -91,20 +115,41 @@ export function useItemPickerState({
+       items = newItems.filter(filterItem);
+     } else {
+       items = (
+-        model === undefined ? getBaseItems(filter) : getPaidItems(filter, model)
++        model === undefined
++          ? getBaseItems(filter)
++          : getPaidItems(filter, model.modelKey!)
+       ).filter(filterItem);
+-      if (items.length === 0 && query.length >= 3) {
+-        items = getAllPaidItems().filter(filterItem);
+-      }
++
+       items = items.filter(isItemCraftable);
+     }
++    if (filter.label === "Knife" && !model) {
++      const preferred = [
++        "bayonet",
++        "knife_m9_bayonet",
++        "knife_karambit",
++        "knife_butterfly",
++        "knife_flip",
++        "knife_tactical",
++        "knife_skeleton",
++        "knife_widowmaker"
++      ];
++      const rank = (item: CS2EconomyItem) => {
++        const index = preferred.indexOf(item.modelKey ?? "");
++        return index < 0 ? preferred.length : index;
++      };
++      return items.sort(
++        (a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)
++      );
++    }
+     return items.sort((a, b) => a.name.localeCompare(b.name));
+-  }, [filter, model, query]);
++  }, [filter, model, query, english, isItemCraftable, newItems]);
+ 
+   const ignoreRarityColor = model === undefined && filter.hasModel;
+ 
+   return {
+     categories,
++    model,
++    reset,
+     filter,
+     handleCategoryClick,
+     handleItemClick,
 diff --git a/app/components/hooks/use-root-layout.ts b/app/components/hooks/use-root-layout.ts
 index 011edf4..669aaf4 100644
 --- a/app/components/hooks/use-root-layout.ts
@@ -1096,7 +1268,7 @@ index dbf1357..0000000
 -  );
 -}
 diff --git a/app/components/inventory.tsx b/app/components/inventory.tsx
-index 41adf75..dfaf897 100644
+index 41adf75..2ab26e7 100644
 --- a/app/components/inventory.tsx
 +++ b/app/components/inventory.tsx
 @@ -46,6 +46,7 @@ import { InventoryPageGrid } from "./inventory-grid";
@@ -1107,42 +1279,29 @@ index 41adf75..dfaf897 100644
  import { Presence } from "./presence";
  import { RemoveItemPatch } from "./remove-item-patch";
  import { RenameItem } from "./rename-item";
-@@ -53,6 +54,13 @@ import { RenamePet } from "./rename-pet";
+@@ -53,11 +54,21 @@ import { RenamePet } from "./rename-pet";
  import { RenameStorageUnit } from "./rename-storage-unit";
  import { ScrapeItemSticker } from "./scrape-item-sticker";
  import { SealItemSticker } from "./seal-item-sticker";
 +import { SignInNotice } from "./sign-in-notice";
-+import {
-+  AddSkinCard,
-+  AddSkinLink,
-+  isAddSkinCard,
-+  withAddSkinCard
-+} from "./skin-change-link";
++import { AddSkinLink } from "./skin-change-link";
  import { SwapItemsStatTrak } from "./swap-items-stattrak";
  import { UnlockCase } from "./unlock-case";
  import { UnpackItem } from "./unpack-item";
-@@ -62,7 +70,7 @@ export function Inventory() {
+ import { UnsealGraffiti } from "./unseal-graffiti";
+ 
++const addSkinCard = { uid: -99999, isAddSkinCard: true } as const;
++
++/** Puts the "add" card right after the player's last item, before any default items (negative uids). */
++function withAddSkinCard<T extends { uid: number }>(items: T[]) {
++  const index = items.map(({ uid }) => uid >= 0).lastIndexOf(true) + 1;
++  return [...items.slice(0, index), addSkinCard, ...items.slice(index)];
++}
++
+ export function Inventory() {
    const translate = useTranslate();
    const sync = useSync();
-   const items = useInventoryItems();
--  const { filterItems } = useInventoryFilter();
-+  const { filterItems, search } = useInventoryFilter();
-   const { hideFilters } = usePreferences();
-   const [inventory, setInventory] = useInventory();
-   const [itemSelector, setItemSelector] = useItemSelector();
-@@ -299,6 +307,11 @@ export function Inventory() {
-     : hideFilters
-       ? items
-       : items.filter(filterItems);
-+  const canAddSkin =
-+    displayedItems.length > 0 &&
-+    !isSelectingAnItem &&
-+    search === "" &&
-+    !inventory.isFull();
- 
-   return (
-     <>
-@@ -308,10 +321,20 @@ export function Inventory() {
+@@ -308,50 +319,68 @@ export function Inventory() {
            onDismiss={dismissSelectItem}
          />
        ) : (
@@ -1150,39 +1309,115 @@ index 41adf75..dfaf897 100644
 +        <>
 +          <SignInNotice />
 +          <InventoryLoadoutNotice />
-+          <PlayersStrip />
++          <div className="px-inventory-actions font-display">
++            <PlayersStrip />
++            <AddSkinLink />
++          </div>
 +        </>
        )}
 -      <InventoryPageGrid items={displayedItems} layoutKey="inventory">
 -        {(item) => (
+-          <InventoryItem
+-            {...item}
+-            {...(isSelectingAnItem
+-              ? {
+-                  clickSound: "inventory_item_select" as const,
+-                  disableContextMenu: true,
+-                  onClick: itemSelector?.readOnly ? undefined : handleSelectItem
+-                }
+-              : {
+-                  onApplyPatch: handleApplyItemPatch,
+-                  onApplySticker: handleApplyItemSticker,
+-                  onAttachCharm: handleApplyItemKeychain,
+-                  onDepositToStorageUnit: handleDepositToStorageUnit,
+-                  onDetachCharm: handleDetachCharm,
+-                  onDetachCharmWithTool: handleDetachCharmWithTool,
+-                  onEdit: handleEdit,
+-                  onEquip: equip,
+-                  onExtractSticker: handleExtractItemSticker,
+-                  onInspectItem: handleInspectItem,
+-                  onInspectStorageUnit: handleInspectStorageUnit,
+-                  onRemove: handleRemove,
+-                  onRemovePatch: handleRemoveItemPatch,
+-                  onRename: handleRenameItem,
+-                  onRenamePet: handleRenamePet,
+-                  onRenameStorageUnit: handleRenameStorageUnit,
+-                  onRetrieveFromStorageUnit: handleRetrieveFromStorageUnit,
+-                  onScrapeSticker: handleScrapeItemSticker,
+-                  onSealSticker: handleSealItemSticker,
+-                  onSwapItemsStatTrak: handleSwapItemsStatTrak,
+-                  onUnequip: unequip,
+-                  onUnlockContainer: handleUnlockCase,
+-                  onUnsealGraffiti: handleUnsealGraffiti,
+-                  onUseItem: handleUnpackItem,
+-                  onViewInLoadout: viewInLoadout,
+-                  ownApplicableKeychains,
+-                  ownApplicablePatches,
+-                  ownApplicableStickers
+-                })}
+-          />
+-        )}
 +      <InventoryPageGrid
-+        items={canAddSkin ? withAddSkinCard(displayedItems) : displayedItems}
++        items={
++          isSelectingAnItem ? displayedItems : withAddSkinCard(displayedItems)
++        }
 +        layoutKey="inventory"
 +      >
 +        {(item) =>
-+          isAddSkinCard(item) ? (
-+            <AddSkinCard />
++          "isAddSkinCard" in item ? (
++            <AddSkinLink card />
 +          ) : (
-           <InventoryItem
-             {...item}
-             {...(isSelectingAnItem
-@@ -351,7 +374,8 @@ export function Inventory() {
-                   ownApplicableStickers
-                 })}
-           />
--        )}
++            <InventoryItem
++              {...item}
++              {...(isSelectingAnItem
++                ? {
++                    clickSound: "inventory_item_select" as const,
++                    disableContextMenu: true,
++                    onClick: itemSelector?.readOnly
++                      ? undefined
++                      : handleSelectItem
++                  }
++                : {
++                    onApplyPatch: handleApplyItemPatch,
++                    onApplySticker: handleApplyItemSticker,
++                    onAttachCharm: handleApplyItemKeychain,
++                    onDepositToStorageUnit: handleDepositToStorageUnit,
++                    onDetachCharm: handleDetachCharm,
++                    onDetachCharmWithTool: handleDetachCharmWithTool,
++                    onEdit: handleEdit,
++                    onEquip: equip,
++                    onExtractSticker: handleExtractItemSticker,
++                    onInspectItem: handleInspectItem,
++                    onInspectStorageUnit: handleInspectStorageUnit,
++                    onRemove: handleRemove,
++                    onRemovePatch: handleRemoveItemPatch,
++                    onRename: handleRenameItem,
++                    onRenamePet: handleRenamePet,
++                    onRenameStorageUnit: handleRenameStorageUnit,
++                    onRetrieveFromStorageUnit: handleRetrieveFromStorageUnit,
++                    onScrapeSticker: handleScrapeItemSticker,
++                    onSealSticker: handleSealItemSticker,
++                    onSwapItemsStatTrak: handleSwapItemsStatTrak,
++                    onUnequip: unequip,
++                    onUnlockContainer: handleUnlockCase,
++                    onUnsealGraffiti: handleUnsealGraffiti,
++                    onUseItem: handleUnpackItem,
++                    onViewInLoadout: viewInLoadout,
++                    ownApplicableKeychains,
++                    ownApplicablePatches,
++                    ownApplicableStickers
++                  })}
++            />
 +          )
 +        }
        </InventoryPageGrid>
        {displayedItems.length === 0 && (
          <div className="m-auto flex justify-center select-none lg:w-5xl">
-@@ -361,6 +385,9 @@ export function Inventory() {
+@@ -361,6 +390,7 @@ export function Inventory() {
            </div>
          </div>
        )}
-+      {displayedItems.length === 0 && !isSelectingAnItem && search === "" && (
-+        <AddSkinLink />
-+      )}
++
        {isUnlockingCase(unlockCase) && (
          <UnlockCase
            {...unlockCase}
@@ -1366,10 +1601,12 @@ index 0000000..34d7ba9
 +}
 diff --git a/app/components/skin-change-link.tsx b/app/components/skin-change-link.tsx
 new file mode 100644
-index 0000000..203f8a8
+index 0000000..68735f4
 --- /dev/null
 +++ b/app/components/skin-change-link.tsx
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,90 @@
++import { useCraftFilterRules } from "./hooks/use-craft-filter-rules";
++import { ECONOMY_ITEM_FILTERS } from "~/shared/economy-filters";
 +import { faPaintRoller, faPlus } from "@fortawesome/free-solid-svg-icons";
 +import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 +import { Link, useLocation } from "react-router";
@@ -1418,51 +1655,43 @@ index 0000000..203f8a8
 +  );
 +}
 +
-+/** PixelSkins: shown under "no items to display" in an empty category. */
-+export function AddSkinLink() {
++export function AddSkinLink({ card = false }: { card?: boolean }) {
 +  const translate = useTranslate();
 +  const craftPath = useCraftPath();
 +  const [inventory] = useInventory();
-+
-+  return inventory.isFull() ? null : (
-+    <div className="px-add-skin font-display">
-+      <Link className="px-skin-change" preventScrollReset to={craftPath}>
-+        <FontAwesomeIcon className="h-4" icon={faPlus} />
-+        {translate("InventoryAddSkin")}
++  const allowed = useCraftFilterRules();
++  const disabled = inventory.isFull()
++    ? translate("HeaderCraftInventoryFull")
++    : !ECONOMY_ITEM_FILTERS.some(allowed)
++      ? translate("HeaderCraftCannotCraft")
++      : undefined;
++  if (card) {
++    const text = translate("InventoryAddSkin");
++    const icon = <FontAwesomeIcon icon={faPlus} />;
++    return disabled ? (
++      <span className="px-add-card" aria-disabled="true" title={disabled}>
++        {icon}
++      </span>
++    ) : (
++      <Link
++        className="px-add-card"
++        aria-label={text}
++        title={text}
++        preventScrollReset
++        to={craftPath}
++      >
++        {icon}
 +      </Link>
-+    </div>
-+  );
-+}
-+
-+/** Stands for the "add" card among the inventory items. No item has this uid. */
-+const ADD_SKIN_CARD = { uid: -99999, isAddSkinCard: true as const };
-+
-+export function isAddSkinCard(
-+  item: object
-+): item is typeof ADD_SKIN_CARD {
-+  return "isAddSkinCard" in item;
-+}
-+
-+/** Puts the "add" card right after the player's last item, before any default items (negative uids). */
-+export function withAddSkinCard<T extends { uid: number }>(items: T[]) {
-+  const index = items.map(({ uid }) => uid >= 0).lastIndexOf(true) + 1;
-+  return [...items.slice(0, index), ADD_SKIN_CARD, ...items.slice(index)];
-+}
-+
-+/** PixelSkins: a card the size of an item that opens the create dialog on the current category. */
-+export function AddSkinCard() {
-+  const translate = useTranslate();
-+  const craftPath = useCraftPath();
-+
-+  return (
-+    <Link
-+      aria-label={translate("InventoryAddSkin")}
-+      className="px-add-card"
-+      preventScrollReset
-+      title={translate("InventoryAddSkin")}
-+      to={craftPath}
-+    >
-+      <FontAwesomeIcon icon={faPlus} />
++    );
++  }
++  const label = <>+ {translate("InventoryAddSkin")}</>;
++  return disabled ? (
++    <span className="px-add-skin" aria-disabled="true" title={disabled}>
++      {label}
++    </span>
++  ) : (
++    <Link className="px-add-skin" preventScrollReset to={craftPath}>
++      {label}
 +    </Link>
 +  );
 +}
@@ -1526,10 +1755,19 @@ index 5fa3c23..228d555 100644
      hideUnlockFeed: session.get("hideUnlockFeed") === "true" || false,
      prefer2dStickerEditor:
 diff --git a/app/root.tsx b/app/root.tsx
-index 9b1a750..0701b15 100644
 --- a/app/root.tsx
 +++ b/app/root.tsx
-@@ -47,6 +47,7 @@ import {
+@@ -19,7 +19,8 @@
+   useLoaderData,
+   useMatches
+ } from "react-router";
+-import { findRequestUser } from "./auth.server";
++import { findRequestUser, getEditedUserId } from "./auth.server";
++import { AdminEditBar } from "./components/admin-edit-bar";
+ import { AppProvider } from "./components/app-context";
+ import { Background } from "./components/background";
+ import { CloudflareAnalyticsScript } from "./components/cloudflare-analytics-script";
+@@ -47,6 +48,7 @@
    VIEWER_EMBED_URL
  } from "./env.server";
  import { middleware } from "./middleware.server";
@@ -1537,23 +1775,48 @@ index 9b1a750..0701b15 100644
  import { getClientRules } from "./models/rule";
  import { steamCallbackUrl, viewerKey } from "./models/rule.server";
  import { getUserLoadouts } from "./models/user-loadout.server";
-@@ -102,6 +103,8 @@ export async function loader({ request }: LoaderFunctionArgs) {
+@@ -96,12 +98,16 @@
+   await middleware(request);
+   const session = await getSession(request.headers.get("Cookie"));
+   const user = await findRequestUser(request);
++  const isEditingPlayer = (await getEditedUserId(request)) !== undefined;
+   const ipCountry = request.headers.get("CF-IPCountry");
+   const { origin: appUrl, host: appSiteName } = new URL(
+     await steamCallbackUrl.get()
    );
    const clientRules = await getClientRules(user?.id);
    return data({
++    isEditingPlayer,
 +    // Only for who is signed in, so the list of players is not open to the web.
 +    players: user !== undefined ? await getOtherPlayers(user.id) : [],
      rules: {
        ...clientRules,
        assetsBaseUrl: nonEmptyString(ASSETS_BASE_URL),
+@@ -126,7 +132,8 @@
+         : {
+             ...user,
+             inventory:
+-              user.inventory !== null
++              // Never null while editing: the page would fill it with the admin's cached items.
++              user.inventory !== null || isEditingPlayer
+                 ? (
+                     await loadOrCreateUserInventory(user.id, user.inventory, {
+                       maxItems: clientRules.inventoryMaxItems,
+@@ -189,6 +196,7 @@
+           )}
+           <Console />
+           <SyncWarn />
++          <AdminEditBar />
+           {(header || inventory) && (
+             <ItemSelectorProvider>
+               {header && (
 diff --git a/app/routes/admin._index.tsx b/app/routes/admin._index.tsx
 new file mode 100644
-index 0000000..5d60bcd
 --- /dev/null
 +++ b/app/routes/admin._index.tsx
-@@ -0,0 +1,160 @@
+@@ -0,0 +1,199 @@
 +/*---------------------------------------------------------------------------------------------
-+ *  PixelSkins: every player, with a link to their inventory.
++ *  PixelSkins: every player, with links to their inventory and Steam profile, and a button to edit their skins.
 + *--------------------------------------------------------------------------------------------*/
 +
 +import { data, Form, Link, redirect } from "react-router";
@@ -1571,6 +1834,8 @@ index 0000000..5d60bcd
 +import { prisma } from "~/db.server";
 +import { middleware } from "~/middleware.server";
 +import { countItems } from "~/models/players.server";
++import { existsUser } from "~/models/user.server";
++import { commitSession, getSession } from "~/session.server";
 +import type { Route } from "./+types/admin._index";
 +
 +export const meta: Route.MetaFunction = () => [
@@ -1615,10 +1880,26 @@ index 0000000..5d60bcd
 +    throw data(null, { status: 404 });
 +  }
 +  const form = await request.formData();
-+  if (form.get("intent") === "sign-out") {
-+    throw redirect("/admin", {
-+      headers: { "Set-Cookie": await clearAdminCookie() }
++  const intent = form.get("intent");
++  if (intent === "edit") {
++    const userId = String(form.get("userId") ?? "");
++    if (!(await isAdminRequest(request)) || !(await existsUser(userId))) {
++      throw redirect("/admin");
++    }
++    const session = await getSession(request.headers.get("Cookie"));
++    session.set("editedUserId", userId);
++    throw redirect("/", {
++      headers: { "Set-Cookie": await commitSession(session) }
 +    });
++  }
++  if (intent === "stop-editing" || intent === "sign-out") {
++    const session = await getSession(request.headers.get("Cookie"));
++    session.unset("editedUserId");
++    const headers = new Headers({ "Set-Cookie": await commitSession(session) });
++    if (intent === "sign-out") {
++      headers.append("Set-Cookie", await clearAdminCookie());
++    }
++    throw redirect("/admin", { headers });
 +  }
 +  if (!(await consumeAdminLoginAttempt(request))) {
 +    return data({ error: "AdminTooManyAttempts" as const }, { status: 429 });
@@ -1674,7 +1955,7 @@ index 0000000..5d60bcd
 +        <h1 className="text-xl">
 +          {translate("AdminPlayers")} ({users.length})
 +        </h1>
-+        <Form method="post">
++        <Form method="post" reloadDocument>
 +          <ModalButton
 +            name="intent"
 +            type="submit"
@@ -1687,9 +1968,9 @@ index 0000000..5d60bcd
 +      </div>
 +      <ul className="flex flex-col gap-2">
 +        {users.map(({ avatar, id, itemCount, lastSeen, name }) => (
-+          <li key={id}>
++          <li className="flex gap-2" key={id}>
 +            <Link
-+              className="flex items-center gap-3 rounded-sm bg-neutral-900/80 p-3 transition hover:bg-neutral-800"
++              className="flex min-w-0 flex-1 items-center gap-3 rounded-sm bg-neutral-900/80 p-3 transition hover:bg-neutral-800"
 +              to={`/profiles/${id}`}
 +            >
 +              <img alt="" className="size-10 rounded-full" src={avatar} />
@@ -1706,6 +1987,27 @@ index 0000000..5d60bcd
 +                </span>
 +              </span>
 +            </Link>
++            <a
++              aria-label={`Steam: ${name}`}
++              className="flex items-center rounded-sm bg-neutral-900/80 px-4 text-sm transition hover:bg-neutral-800"
++              href={`https://steamcommunity.com/profiles/${id}`}
++              rel="noreferrer"
++              target="_blank"
++            >
++              Steam
++            </a>
++            <Form className="flex" method="post" reloadDocument>
++              <input name="userId" type="hidden" value={id} />
++              <button
++                aria-label={`${translate("AdminEdit")}: ${name}`}
++                className="rounded-sm bg-neutral-900/80 px-4 text-sm transition hover:bg-neutral-800"
++                name="intent"
++                type="submit"
++                value="edit"
++              >
++                {translate("AdminEdit")}
++              </button>
++            </Form>
 +          </li>
 +        ))}
 +      </ul>
@@ -1713,7 +2015,7 @@ index 0000000..5d60bcd
 +  );
 +}
 diff --git a/app/routes/craft._index.tsx b/app/routes/craft._index.tsx
-index c208db1..2263924 100644
+index c208db1..b3e84a0 100644
 --- a/app/routes/craft._index.tsx
 +++ b/app/routes/craft._index.tsx
 @@ -10,6 +10,7 @@ import { useState } from "react";
@@ -1724,15 +2026,28 @@ index c208db1..2263924 100644
    useInventory,
    useRules,
    useTranslate,
-@@ -25,6 +26,7 @@ import {
+@@ -17,6 +18,7 @@ import {
+ } from "~/components/app-context";
+ import { CraftEdit } from "~/components/craft-edit";
+ import { CraftImportInspectLink } from "~/components/craft-import-inspect-link";
++import type { EquipTarget } from "~/components/craft-equip-button";
+ import { CraftNew } from "~/components/craft-new";
+ import { CraftShareUser } from "~/components/craft-share-user";
+ import { CraftView } from "~/components/craft-view";
+@@ -25,7 +27,7 @@ import {
    CraftMorphTitles,
    useCraftMorph
  } from "~/components/craft-morph";
+-import { useIsDesktop } from "~/components/hooks/use-is-desktop";
 +import { useEquipItem } from "~/components/hooks/use-equip-item";
- import { useIsDesktop } from "~/components/hooks/use-is-desktop";
  import { useLockScroll } from "~/components/hooks/use-lock-scroll";
  import { useSync } from "~/components/hooks/use-sync";
-@@ -93,6 +95,8 @@ export default function Craft() {
+ import { ItemEditorAttributes } from "~/components/item-editor";
+@@ -89,10 +91,11 @@ export default function Craft() {
+   const translate = useTranslate();
+   const sync = useSync();
+   const navigate = useNavigate();
+-  const isDesktop = useIsDesktop();
    const user = useUser();
  
    const { craftAllowImportInspectLink } = useRules();
@@ -1741,19 +2056,19 @@ index c208db1..2263924 100644
    const [inventory, setInventory] = useInventory();
    const [isSubmitting, setIsSubmitting] = useState(false);
    const [isImportFromInspectLink, setIsImportFromInspectLink] = useState(false);
-@@ -108,7 +112,10 @@ export default function Craft() {
+@@ -108,7 +111,10 @@ export default function Craft() {
  
    useLockScroll();
  
 -  function handleSubmit({ quantity, ...attributes }: ItemEditorAttributes) {
 +  function handleSubmit(
 +    { quantity, ...attributes }: ItemEditorAttributes,
-+    equipAfter = false
++    equipAfter?: EquipTarget
 +  ) {
      if (
        isSubmitting ||
        item === undefined ||
-@@ -137,13 +144,28 @@ export default function Craft() {
+@@ -137,13 +143,27 @@ export default function Craft() {
        statTrak: attributes.statTrak ? (0 as const) : undefined
      } satisfies CS2BaseInventoryItem;
  
@@ -1767,14 +2082,13 @@ index c208db1..2263924 100644
        });
 +      newUid = inventory.getAll().find(({ uid }) => !uids.has(uid))?.uid;
      });
-+    // PixelSkins: "Craft & equip". The inventory changes in place, so the new
-+    // item can be equipped right away, on every team it can go to.
-+    if (equipAfter && newUid !== undefined) {
++    // Only equip the newly created item on compatible, selected teams.
++    if (equipAfter !== undefined && newUid !== undefined) {
 +      const uid = newUid;
 +      for (const { isEquipped, team } of equippedInventory.getEquipOptions(
 +        inventory.get(uid)
 +      )) {
-+        if (!isEquipped) {
++        if (!isEquipped && (equipAfter === "all" || equipAfter === team)) {
 +          equip(uid, team);
 +        }
 +      }
@@ -1782,6 +2096,32 @@ index c208db1..2263924 100644
      return navigate("/", { preventScrollReset: true });
    }
  
+@@ -185,15 +205,7 @@ export default function Craft() {
+   return (
+     <>
+       {isCrafting && (
+-        <Modal
+-          className={
+-            morph.isPicking
+-              ? isDesktop
+-                ? "max-w-180 min-w-160"
+-                : "w-135"
+-              : "w-fit"
+-          }
+-        >
++        <Modal className={morph.isPicking ? "px-picker-modal" : "w-fit"}>
+           <ModalHeader
+             closeTo="/"
+             title={
+@@ -215,7 +227,7 @@ export default function Craft() {
+                   </>
+                 }
+                 morph={morph}
+-                picker={translate("CraftSelectHeader")}
++                picker={translate("InventoryAddSkin")}
+               />
+             }
+           />
 diff --git a/app/shared/inventory-filters.ts b/app/shared/inventory-filters.ts
 index 2b1eeca..011a561 100644
 --- a/app/shared/inventory-filters.ts
@@ -1914,19 +2254,21 @@ index 2b1eeca..011a561 100644
    { value: "equipped", label: "Equipped" as const },
    { value: "newest", label: "Newest" as const },
 diff --git a/app/translations/brazilian.ts b/app/translations/brazilian.ts
-index 3c95fb2..6d8a589 100644
 --- a/app/translations/brazilian.ts
 +++ b/app/translations/brazilian.ts
-@@ -8,6 +8,16 @@ import { english } from "./english";
+@@ -8,6 +8,19 @@
  // prettier-ignore
  export const brazilian = {
    ...english,
++  AdminEdit: "Editar",
++  AdminEditing: "Editando o inventário de {1}",
 +  AdminItems: "{1} itens",
 +  AdminLastSeen: "Visto em {1}",
 +  AdminPassword: "Senha",
 +  AdminPlayers: "Jogadores",
 +  AdminSignIn: "Entrar",
 +  AdminSignOut: "Sair",
++  AdminStopEditing: "Parar de editar",
 +  AdminTooManyAttempts: "Muitas tentativas. Espere um minuto.",
 +  AdminWrongPassword: "Senha incorreta.",
 +  PlayersStripTitle: "Copie skins de",
@@ -1934,10 +2276,11 @@ index 3c95fb2..6d8a589 100644
    APIPageHeader: "API para programadores",
    ApplyKeychainHintMoveKeychain: /* csgo_brazilian.txt */"Clique em um chaveiro e arraste para reposicioná-lo na arma.",
    ApplyKeychainNextPosition: /* csgo_brazilian.txt */"Próxima posição",
-@@ -104,6 +114,11 @@ export const brazilian = {
+@@ -104,6 +117,12 @@
    EditorCancel: /* csgo_brazilian.txt */"Cancelar",
    EditorCopiedToClipboard: "Copiado",
    EditorCraft: "Criar",
++  EditorEquipBoth: "Ambos",
 +  EditorCraftAndEquip: "Criar e equipar",
 +  ChickensPause: "Pausar",
 +  ChickensPlay: "Animar",
@@ -1946,7 +2289,7 @@ index 3c95fb2..6d8a589 100644
    EditorHighlight: /* csgo_brazilian.txt */"Destaque",
    EditorHighlightPlaceholder: "Procurar destaque...",
    EditorKeychainEdit: /* csgo_brazilian.txt */"Editar",
-@@ -172,7 +187,7 @@ export const brazilian = {
+@@ -172,7 +191,7 @@
    HeaderCommunityLabel: "Comunidade",
    HeaderCraftCannotCraft: "Você não pode criar itens.",
    HeaderCraftInventoryFull: "Seu inventário está cheio.",
@@ -1955,15 +2298,21 @@ index 3c95fb2..6d8a589 100644
    HeaderInventoryLabel: "Inventário",
    HeaderLoadoutLabel: /* csgo_brazilian.txt */"Equipamento",
    HeaderSettingsLabel: "Configurações",
-@@ -184,6 +199,7 @@ export const brazilian = {
+@@ -184,6 +203,13 @@
    InspectUnboxingPayout: "{1} · Saldo {2}",
    InventoryApplyPatch: /* csgo_brazilian.txt */"Aplicar emblema",
    InventoryApplySticker: /* csgo_brazilian.txt */"Aplicar adesivo",
++  PickerBase: "Escolha um item base",
++  PickerBack: "Voltar aos itens base",
++  PickerSkins: "Skins de {1}",
++  PickerSearch: "Buscar skins de {1}…",
++  PickerMore: "Mais",
++  PickerKnives: "Facas",
 +  InventoryAddSkin: "Adicionar Skin",
    InventoryFilterAgents: /* csgo_brazilian.txt */"Agentes",
    InventoryFilterAll: /* csgo_brazilian.txt */"Todos",
    InventoryFilterAllEquipment: /* csgo_brazilian.txt */"Todos os equipamentos",
-@@ -505,7 +521,7 @@ export const brazilian = {
+@@ -505,7 +531,7 @@
    SettingsGeneral: "Geral",
    SettingsHeader: "Configurações",
    SettingsHideFilters: "Ocultar Filtros",
@@ -1972,7 +2321,7 @@ index 3c95fb2..6d8a589 100644
    SettingsHideNewLabel: "Ocultar indicador de \"Novo!\" ao criar um item",
    SettingsHideUnlockFeed: "Ocultar notificações de itens raros",
    SettingsInventory: /* csgo_brazilian.txt */"Inventário",
-@@ -533,6 +549,9 @@ export const brazilian = {
+@@ -533,6 +559,9 @@
    StickerPickerRemoveConfirm: "Tem certeza de que deseja remover este adesivo?",
    StickerPickerSearchPlaceholder: "Procurar adesivo...",
    StickerScrapeLevel: /* csgo_brazilian.txt */"Nível de raspagem do adesivo",
@@ -1983,19 +2332,21 @@ index 3c95fb2..6d8a589 100644
    SyncErrorDesc: "Não foi possível sincronizar as suas mudanças.",
    SyncErrorTitle: "Erro de sincronização",
 diff --git a/app/translations/english.ts b/app/translations/english.ts
-index 2a2845c..b88de32 100644
 --- a/app/translations/english.ts
 +++ b/app/translations/english.ts
-@@ -5,6 +5,16 @@
+@@ -5,6 +5,19 @@
  
  // prettier-ignore
  export const english = {
++  AdminEdit: "Edit",
++  AdminEditing: "Editing the inventory of {1}",
 +  AdminItems: "{1} items",
 +  AdminLastSeen: "Last seen {1}",
 +  AdminPassword: "Password",
 +  AdminPlayers: "Players",
 +  AdminSignIn: "Sign in",
 +  AdminSignOut: "Sign out",
++  AdminStopEditing: "Stop editing",
 +  AdminTooManyAttempts: "Too many attempts. Wait a minute.",
 +  AdminWrongPassword: "Wrong password.",
 +  PlayersStripTitle: "Copy skins from",
@@ -2003,10 +2354,11 @@ index 2a2845c..b88de32 100644
  
    APIPageHeader: "API for programmers",
    ApplyKeychainHintMoveKeychain: /* csgo_english.txt */"Click and drag the keychain to move it on the weapon",
-@@ -105,6 +115,11 @@ export const english = {
+@@ -105,6 +118,12 @@
    EditorCancel: /* csgo_english.txt */"Cancel",
    EditorCopiedToClipboard: "Copied to the clipboard",
    EditorCraft: "Craft",
++  EditorEquipBoth: "Both",
 +  EditorCraftAndEquip: "Craft & equip",
 +  ChickensPause: "Pause",
 +  ChickensPlay: "Play",
@@ -2015,7 +2367,7 @@ index 2a2845c..b88de32 100644
    EditorHighlight: /* csgo_english.txt */"Highlight",
    EditorHighlightPlaceholder: "Search highlight...",
    EditorKeychainEdit: /* csgo_english.txt */"Edit",
-@@ -175,7 +190,7 @@ export const english = {
+@@ -175,7 +194,7 @@
    HeaderCommunityLabel: "Community",
    HeaderCraftCannotCraft: "You cannot craft.",
    HeaderCraftInventoryFull: "Your inventory is full.",
@@ -2024,15 +2376,21 @@ index 2a2845c..b88de32 100644
    HeaderInventoryLabel: "Inventory",
    HeaderLoadoutLabel: /* csgo_english.txt */"Loadout",
    HeaderSettingsLabel: "Settings",
-@@ -187,6 +202,7 @@ export const english = {
+@@ -187,6 +206,13 @@
    InspectUnboxingPayout: "{1} · Balance {2}",
    InventoryApplyPatch: /* csgo_english.txt */"Apply Patch",
    InventoryApplySticker: /* csgo_english.txt */"Apply Sticker",
++  PickerBase: "Choose a base item",
++  PickerBack: "Back to base items",
++  PickerSkins: "{1} Skins",
++  PickerSearch: "Search {1} skins…",
++  PickerMore: "More",
++  PickerKnives: "Knives",
 +  InventoryAddSkin: "Add Skin",
    InventoryFilterAgents: /* csgo_english.txt */"Agents",
    InventoryFilterAll: /* csgo_english.txt */"All",
    InventoryFilterAllEquipment: /* csgo_english.txt */"All Equipment",
-@@ -566,6 +582,9 @@ export const english = {
+@@ -566,6 +592,9 @@
    StickerPickerReorder: "Drag to reorder",
    StickerPickerSearchPlaceholder: "Search sticker...",
    StickerScrapeLevel: /* csgo_english.txt */"Sticker Scrape Level",
@@ -2043,19 +2401,21 @@ index 2a2845c..b88de32 100644
    SyncErrorDesc: "An error occurred while syncing your changes.",
    SyncErrorTitle: "Sync Error",
 diff --git a/app/translations/portuguese.ts b/app/translations/portuguese.ts
-index 7e26099..13e032a 100644
 --- a/app/translations/portuguese.ts
 +++ b/app/translations/portuguese.ts
-@@ -8,6 +8,16 @@ import { english } from "./english";
+@@ -8,6 +8,19 @@
  // prettier-ignore
  export const portuguese = {
    ...english,
++  AdminEdit: "Editar",
++  AdminEditing: "A editar o inventário de {1}",
 +  AdminItems: "{1} itens",
 +  AdminLastSeen: "Visto em {1}",
 +  AdminPassword: "Palavra-passe",
 +  AdminPlayers: "Jogadores",
 +  AdminSignIn: "Entrar",
 +  AdminSignOut: "Sair",
++  AdminStopEditing: "Parar de editar",
 +  AdminTooManyAttempts: "Demasiadas tentativas. Espera um minuto.",
 +  AdminWrongPassword: "Palavra-passe incorreta.",
 +  PlayersStripTitle: "Copia skins de",
@@ -2063,10 +2423,11 @@ index 7e26099..13e032a 100644
    APIPageHeader: "API para programadores",
    ApplyKeychainHintMoveKeychain: /* csgo_portuguese.txt */"Clica num amuleto e arrasta-o para o deslocares na arma",
    ApplyKeychainNextPosition: /* csgo_portuguese.txt */"Posição seguinte",
-@@ -104,6 +114,11 @@ export const portuguese = {
+@@ -104,6 +117,12 @@
    EditorCancel: /* csgo_portuguese.txt */"Cancelar",
    EditorCopiedToClipboard: "Copiado para a área de transferência",
    EditorCraft: "Criar",
++  EditorEquipBoth: "Ambos",
 +  EditorCraftAndEquip: "Criar e equipar",
 +  ChickensPause: "Pausar",
 +  ChickensPlay: "Animar",
@@ -2075,7 +2436,7 @@ index 7e26099..13e032a 100644
    EditorHighlight: /* csgo_portuguese.txt */"Destaque",
    EditorHighlightPlaceholder: "Procurar destaque...",
    EditorKeychainEdit: /* csgo_portuguese.txt */"Editar",
-@@ -172,7 +187,7 @@ export const portuguese = {
+@@ -172,7 +191,7 @@
    HeaderCommunityLabel: "Comunidade",
    HeaderCraftCannotCraft: "Não podes criar.",
    HeaderCraftInventoryFull: "O teu inventário está cheio.",
@@ -2084,15 +2445,21 @@ index 7e26099..13e032a 100644
    HeaderInventoryLabel: "Inventário",
    HeaderLoadoutLabel: /* csgo_portuguese.txt */"Equipamento",
    HeaderSettingsLabel: "Configurações",
-@@ -184,6 +199,7 @@ export const portuguese = {
+@@ -184,6 +203,13 @@
    InspectUnboxingPayout: "{1} · Saldo {2}",
    InventoryApplyPatch: /* csgo_portuguese.txt */"Aplicar emblema",
    InventoryApplySticker: /* csgo_portuguese.txt */"Aplicar autocolante",
++  PickerBase: "Escolha um item base",
++  PickerBack: "Voltar aos itens base",
++  PickerSkins: "Skins de {1}",
++  PickerSearch: "Buscar skins de {1}…",
++  PickerMore: "Mais",
++  PickerKnives: "Facas",
 +  InventoryAddSkin: "Adicionar Skin",
    InventoryFilterAgents: /* csgo_portuguese.txt */"Agentes",
    InventoryFilterAll: /* csgo_portuguese.txt */"Todos",
    InventoryFilterAllEquipment: /* csgo_portuguese.txt */"Todo o equipamento",
-@@ -505,7 +521,7 @@ export const portuguese = {
+@@ -505,7 +531,7 @@
    SettingsGeneral: "Geral",
    SettingsHeader: "Definições",
    SettingsHideFilters: "Ocultar filtros",
@@ -2101,7 +2468,7 @@ index 7e26099..13e032a 100644
    SettingsHideNewLabel: "Ocultar etiqueta \"Novo!\" ao criar um item",
    SettingsHideUnlockFeed: "Ocultar notificações de itens raros",
    SettingsInventory: /* csgo_portuguese.txt */"Inventário",
-@@ -533,6 +549,9 @@ export const portuguese = {
+@@ -533,6 +559,9 @@
    StickerPickerRemoveConfirm: "Tens a certeza de que queres remover este autocolante?",
    StickerPickerSearchPlaceholder: "Procurar autocolante...",
    StickerScrapeLevel: /* csgo_portuguese.txt */"Nível de raspagem do autocolante",
@@ -2111,3 +2478,1006 @@ index 7e26099..13e032a 100644
    SyncErrorContinue: "Tentar novamente",
    SyncErrorDesc: "Ocorreu um erro ao sincronizar as tuas alterações.",
    SyncErrorTitle: "Erro de sincronização",
+diff --git a/app/components/item-picker.tsx b/app/components/item-picker.tsx
+index 765296b..f410472 100644
+--- a/app/components/item-picker.tsx
++++ b/app/components/item-picker.tsx
+@@ -1,18 +1,94 @@
+-/*---------------------------------------------------------------------------------------------
+- *  Copyright (c) Ian Lucas. All rights reserved.
+- *  Licensed under the MIT License. See License.txt in the project root for license information.
+- *--------------------------------------------------------------------------------------------*/
+-
+-import { faMagnifyingGlass } from "@fortawesome/free-solid-svg-icons";
+-import { ComponentProps } from "react";
+-import { useIsDesktop } from "~/components/hooks/use-is-desktop";
++/* Copyright (c) Ian Lucas. MIT License. See License.txt in the project root. */
++import {
++  faMagnifyingGlass,
++  faArrowLeft
++} from "@fortawesome/free-solid-svg-icons";
++import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
++import { ComponentProps, useState } from "react";
+ import { useTranslate } from "./app-context";
+-import { useItemPickerState } from "./hooks/use-item-picker-state";
+-import { IconInput } from "./icon-input";
++import {
++  useItemPickerState,
++  type ItemPickerState
++} from "./hooks/use-item-picker-state";
+ import { ItemClickHandler } from "./item-button";
+-import { ItemPickerDesktop } from "./item-picker-desktop";
+-import { ItemPickerMobile } from "./item-picker-mobile";
+ import { ModalNav } from "./modal";
++import { getSoundProps } from "~/interface-sounds";
++
++const tabs = {
++  Knife: "PickerKnives",
++  Glove: "InventoryFilterGloves",
++  Rifle: "InventoryFilterRifles",
++  Pistol: "InventoryFilterPistols",
++  SMG: "CategorySMG",
++  Heavy: "CategoryHeavy"
++} as const;
++
++function PickerGrid({
++  items,
++  handleItemClick,
++  ignoreRarityColor,
++  model
++}: ItemPickerState) {
++  const translate = useTranslate();
++  // Large categories such as stickers contain thousands of entries.
++  const [limit, setLimit] = useState(80);
++  return (
++    <div
++      className="px-picker-grid"
++      data-base={ignoreRarityColor}
++      onScroll={({ currentTarget: el }) => {
++        if (
++          el.scrollHeight - el.scrollTop - el.clientHeight < 300 &&
++          limit < items.length
++        )
++          setLimit(limit + 80);
++      }}
++    >
++      {items.length === 0 && (
++        <p role="status">{translate("GridItemNoItemsToDisplay")}</p>
++      )}
++      {items.slice(0, limit).map((item) => {
++        const label = model ? item.name.split(" | ").at(-1) : item.name;
++        return (
++          <button
++            type="button"
++            key={item.id}
++            title={item.name}
++            {...getSoundProps({
++              hover: "inventory_item_rollover",
++              press: "inventory_item_select"
++            })}
++            onClick={(e) =>
++              handleItemClick(item, e.currentTarget.querySelector("img"))
++            }
++          >
++            <span
++              style={
++                ignoreRarityColor
++                  ? undefined
++                  : {
++                      borderBottomColor: item.rarityColor,
++                      backgroundImage:
++                        "linear-gradient(transparent 25%, " +
++                        item.rarityColor +
++                        "30)"
++                    }
++              }
++            >
++              <img
++                loading="lazy"
++                src={item.getImageUrl()}
++                draggable={false}
++                alt=""
++              />
++            </span>
++            <strong>{label}</strong>
++          </button>
++        );
++      })}
++    </div>
++  );
++}
+ 
+ export function ItemPicker({
+   navItems,
+@@ -21,32 +97,99 @@ export function ItemPicker({
+   navItems: ComponentProps<typeof ModalNav>["items"];
+   onPickItem: ItemClickHandler;
+ }) {
+-  const isDesktop = useIsDesktop();
+   const translate = useTranslate();
+   const state = useItemPickerState({ onPickItem });
+-
++  const {
++    categories,
++    filter,
++    model,
++    handleCategoryClick,
++    query,
++    setQuery,
++    reset
++  } = state;
++  const extras = categories.filter((c) => !(c.label in tabs));
++  const search = model
++    ? translate("PickerSearch", model.name)
++    : translate("CraftSearchPlaceholder");
+   return (
+-    <>
+-      <ModalNav
+-        items={navItems}
+-        right={
+-          isDesktop ? (
+-            <IconInput
+-              autoFocus
+-              icon={faMagnifyingGlass}
+-              labelStyles="w-64"
+-              onChange={state.setQuery}
+-              placeholder={translate("CraftSearchPlaceholder")}
+-              value={state.query}
+-            />
+-          ) : undefined
+-        }
+-      />
+-      {isDesktop ? (
+-        <ItemPickerDesktop {...state} />
++    <div className="px-picker font-display">
++      {model ? (
++        <div className="px-picker-title">
++          <button
++            type="button"
++            className="px-picker-back"
++            aria-label={translate("PickerBack")}
++            title={translate("PickerBack")}
++            onClick={reset}
++          >
++            <FontAwesomeIcon icon={faArrowLeft} />
++          </button>
++          <h2>{translate("PickerSkins", model.name)}</h2>
++        </div>
+       ) : (
+-        <ItemPickerMobile {...state} />
++        <>
++          <div className="px-picker-heading">
++            <h2>{translate("PickerBase")}</h2>
++            <ModalNav items={navItems} />
++          </div>
++          <div className="px-picker-tabs">
++            {Object.entries(tabs).map(([key, label]) => {
++              const category = categories.find((c) => c.label === key);
++              return (
++                category && (
++                  <button
++                    type="button"
++                    key={key}
++                    aria-pressed={filter === category}
++                    onClick={() => handleCategoryClick(category)}
++                  >
++                    {key === "SMG" ? "SMGs" : translate(label)}
++                  </button>
++                )
++              );
++            })}
++            {extras.length > 0 && (
++              <select
++                aria-label={translate("PickerMore")}
++                value={extras.includes(filter) ? filter.label : ""}
++                onChange={(event) => {
++                  const category = extras.find(
++                    (c) => c.label === event.target.value
++                  );
++                  if (category) handleCategoryClick(category);
++                }}
++              >
++                <option disabled value="">
++                  {translate("PickerMore")}
++                </option>
++                {extras.map((c) => (
++                  <option key={c.label} value={c.label}>
++                    {translate(`Category${c.label}`)}
++                  </option>
++                ))}
++              </select>
++            )}
++          </div>
++        </>
++      )}
++      {!state.ignoreRarityColor && (
++        <label className="px-picker-search">
++          <FontAwesomeIcon icon={faMagnifyingGlass} />
++          <input
++            type="search"
++            autoFocus
++            aria-label={search}
++            placeholder={search}
++            value={query}
++            onChange={setQuery}
++          />
++        </label>
+       )}
+-    </>
++      <PickerGrid
++        key={filter.label + ":" + model?.id + ":" + query}
++        {...state}
++      />
++    </div>
+   );
+ }
+diff --git a/app/components/craft-equip-button.tsx b/app/components/craft-equip-button.tsx
+new file mode 100644
+index 0000000..259182b
+--- /dev/null
++++ b/app/components/craft-equip-button.tsx
+@@ -0,0 +1,107 @@
++import {
++  autoUpdate,
++  flip,
++  FloatingFocusManager,
++  offset,
++  shift,
++  useClick,
++  useDismiss,
++  useFloating,
++  useInteractions,
++  useRole
++} from "@floating-ui/react";
++import { CS2EconomyItem, CS2Team } from "@ianlucas/cs2-lib";
++import { useState } from "react";
++import type { LoadoutTeam } from "~/shared/loadout";
++import { useTranslate } from "./app-context";
++import { ModalButton } from "./modal-button";
++
++export type EquipTarget = "all" | LoadoutTeam;
++
++export function CraftEquipButton({
++  item,
++  disabled,
++  onEquip
++}: {
++  item: CS2EconomyItem;
++  disabled: boolean;
++  onEquip: (target: EquipTarget) => void;
++}) {
++  const translate = useTranslate();
++  const label = translate("EditorCraftAndEquip");
++  const [open, setOpen] = useState(false);
++  const { refs, floatingStyles, context } = useFloating({
++    open,
++    onOpenChange: setOpen,
++    placement: "top-end",
++    middleware: [offset(8), flip(), shift({ padding: 8 })],
++    whileElementsMounted: autoUpdate
++  });
++  const { getReferenceProps, getFloatingProps } = useInteractions([
++    useClick(context),
++    useDismiss(context),
++    useRole(context)
++  ]);
++
++  if (item.teams === undefined) {
++    return (
++      <ModalButton
++        disabled={disabled}
++        variant="primary"
++        onClick={() => onEquip("all")}
++      >
++        {label}
++      </ModalButton>
++    );
++  }
++  const ct = item.teams.includes(CS2Team.CT);
++  const t = item.teams.includes(CS2Team.T);
++  return (
++    <>
++      <ModalButton
++        disabled={disabled}
++        variant="primary"
++        forwardRef={refs.setReference}
++        {...getReferenceProps()}
++      >
++        {label}
++      </ModalButton>
++      {open && !disabled && (
++        <FloatingFocusManager context={context}>
++          <div
++            ref={refs.setFloating}
++            className="px-equip-options font-display"
++            style={floatingStyles}
++            {...getFloatingProps()}
++            aria-label={label}
++          >
++            <button
++              type="button"
++              disabled={!ct || !t}
++              onClick={() => onEquip("all")}
++            >
++              <span>{translate("EditorEquipBoth")}</span>
++              <span className="px-both-teams">
++                <b>CT</b> + <b>T</b>
++              </span>
++            </button>
++            <button
++              type="button"
++              disabled={!ct}
++              onClick={() => onEquip(CS2Team.CT)}
++            >
++              CT
++            </button>
++            <button
++              type="button"
++              disabled={!t}
++              onClick={() => onEquip(CS2Team.T)}
++            >
++              T
++            </button>
++          </div>
++        </FloatingFocusManager>
++      )}
++    </>
++  );
++}
+diff --git a/app/components/loadout-editor.tsx b/app/components/loadout-editor.tsx
+index 2bd879c..ffafec2 100644
+--- a/app/components/loadout-editor.tsx
++++ b/app/components/loadout-editor.tsx
+@@ -4,7 +4,6 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
+ import { CS2InventoryItem, CS2Team, ensure } from "@ianlucas/cs2-lib";
+-import clsx from "clsx";
+ import { useEffect, useState } from "react";
+ import { useSearchParams } from "react-router";
+ import { getLoadoutUrlTeam } from "~/loadout-url";
+@@ -251,16 +250,11 @@ export function LoadoutEditor() {
+   }
+ 
+   return (
+-    <div className="select-none">
++    <div className="px-loadout select-none">
+       <LoadoutToolbar onSelect={selectLoadout} selected={selectedLoadout} />
+-      <div className="sticky top-(--header-height) z-10 border-b border-white/10 backdrop-blur-md">
+-        <div className="border-b border-white/10 bg-linear-to-b from-transparent to-black/25">
+-          <div
+-            className={clsx(
+-              "relative m-auto h-107 w-5xl transition-opacity",
+-              isReadOnly && "pointer-events-none opacity-50"
+-            )}
+-          >
++      <div className="px-kit-sticky">
++        <div className="px-kit-wrap">
++          <div className="px-kit-board">
+             {[CS2Team.CT, CS2Team.T].map((value) => (
+               <LoadoutTeamPanel
+                 activeItem={activeItem}
+@@ -281,7 +275,7 @@ export function LoadoutEditor() {
+             ))}
+           </div>
+         </div>
+-        <div className="m-auto w-5xl">
++        <div className="px-kit-filters">
+           <LoadoutItemsFilter
+             filter={filter}
+             onChangeFilter={changeFilter}
+@@ -291,7 +285,7 @@ export function LoadoutEditor() {
+           />
+         </div>
+       </div>
+-      <div className="m-auto w-5xl">
++      <div className="px-kit-items">
+         <LoadoutItems
+           filter={filter}
+           getDragSourceProps={getDragSourceProps}
+diff --git a/app/components/loadout-items.tsx b/app/components/loadout-items.tsx
+index 60d1f28..46877f0 100644
+--- a/app/components/loadout-items.tsx
++++ b/app/components/loadout-items.tsx
+@@ -78,7 +78,6 @@ export function LoadoutItems({
+     <InventoryGrid
+       className="py-4"
+       columnGap={20}
+-      fixedColumns={6}
+       items={items}
+       layoutKey="loadout"
+     >
+diff --git a/app/components/loadout-team-panel.tsx b/app/components/loadout-team-panel.tsx
+index 28b8e18..8b9eb48 100644
+--- a/app/components/loadout-team-panel.tsx
++++ b/app/components/loadout-team-panel.tsx
+@@ -3,19 +3,9 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
+-import {
+-  CS2Economy,
+-  CS2EconomyItem,
+-  CS2ItemType,
+-  CS2Team
+-} from "@ianlucas/cs2-lib";
++import { CS2EconomyItem, CS2Team } from "@ianlucas/cs2-lib";
+ import clsx from "clsx";
+-import {
+-  LOADOUT_EQUIPMENT,
+-  LOADOUT_GRENADES,
+-  LOADOUT_PRICES,
+-  getDefaultWeapon
+-} from "~/shared/loadout-defaults";
++import { LOADOUT_PRICES, getDefaultWeapon } from "~/shared/loadout-defaults";
+ import {
+   Loadout,
+   LoadoutGroup,
+@@ -32,34 +22,12 @@ import {
+   resolveSideSlot
+ } from "~/shared/loadout";
+ import { LOADOUT_GROUP_LABELS } from "~/shared/loadout-labels";
+-import { range } from "~/shared/number";
+ import { useInventory, useTranslate } from "./app-context";
+ import type { LoadoutDropTarget } from "./hooks/use-loadout-drag";
+-import { LoadoutAgent } from "./loadout-agent";
+ import type { LoadoutFilter } from "./loadout-items-filter";
+ import { LoadoutIcon } from "./loadout-icon";
+ import { LoadoutSlotMenuEntry, LoadoutSlotTile } from "./loadout-slot-tile";
+-import { LoadoutUtilityTile } from "./loadout-utility-tile";
+-import { FitMarquee, Marquee } from "./marquee";
+-
+-const TEAM_STYLES = {
+-  [CS2Team.CT]: {
+-    background:
+-      "border-r-4 border-[rgb(48_147_234/0.679)] bg-linear-to-l from-[rgb(29_86_135/0.422)] via-[rgb(29_86_135/0.422)] via-75% to-[rgb(5_66_120/0)]",
+-    color: "text-ct",
+-    highlight: "bg-ct",
+-    title: "LoadoutEquipCT",
+-    unselectedTitle: "opacity-80"
+-  },
+-  [CS2Team.T]: {
+-    background:
+-      "border-l-4 border-[rgb(214_180_45/0.562)] bg-linear-to-r from-[rgb(100_81_6/0.5)] via-[rgb(100_81_6/0.5)] via-75% to-[rgb(100_81_6/0)]",
+-    color: "text-t",
+-    highlight: "bg-t",
+-    title: "LoadoutEquipT",
+-    unselectedTitle: "opacity-30"
+-  }
+-} as const;
++import { Marquee } from "./marquee";
+ 
+ const EMPTY_SLOT_ICONS: Partial<Record<LoadoutSideSlot, string>> = {
+   musickit: "/images/vectors/music_kit.svg",
+@@ -98,28 +66,17 @@ export function LoadoutTeamPanel({
+ }) {
+   const translate = useTranslate();
+   const [inventory] = useInventory();
+-  const styles = TEAM_STYLES[team];
++
+   const isCT = team === CS2Team.CT;
+-  const agent = getSlotItem("customplayer");
++  const gear: LoadoutSideSlot[] = ["clothing_hands", "melee", "equipment2"];
++  const accessories = getSideSlots(team).filter(
++    (slot) => slot !== "customplayer" && !gear.includes(slot)
++  );
+   const isAreaValidTarget =
+     isSelected &&
+     activeItem !== undefined &&
+     resolveSideSlot(team, activeItem) !== undefined;
+ 
+-  function getUtilityName(modelKey: string) {
+-    switch (modelKey) {
+-      case "kevlar":
+-        return translate("LoadoutKevlar");
+-      case "assaultsuit":
+-        return translate("LoadoutAssaultSuit");
+-      case "defuser":
+-        return translate("LoadoutDefuser");
+-      case "taser":
+-        return getDefaultWeapon(modelKey).name;
+-    }
+-    return CS2Economy.findItem({ type: CS2ItemType.Utility, modelKey }).name;
+-  }
+-
+   function getSlotItem(slot: LoadoutSlot) {
+     const item = getLoadoutItem(loadout, team, slot);
+     return item !== undefined ? resolveLoadoutItem(inventory, item) : undefined;
+@@ -184,7 +141,7 @@ export function LoadoutTeamPanel({
+       <button
+         className={clsx(
+           "flex h-5.5 shrink-0 items-center gap-1.5 px-1 text-[13px] uppercase transition-colors",
+-          isActive ? [styles.highlight, "text-black"] : "hover:text-white"
++          isActive && "px-filter-active"
+         )}
+         onClick={() => onClickTitle(group)}
+       >
+@@ -201,141 +158,71 @@ export function LoadoutTeamPanel({
+     );
+   }
+ 
+-  function renderUtilityColumn(modelKeys: string[], size: number) {
++  function renderSideSlot(slot: LoadoutSideSlot) {
+     return (
+-      <div className="flex w-11 flex-col gap-1 pt-6.5">
+-        {modelKeys.map((modelKey) => (
+-          <LoadoutUtilityTile
+-            key={modelKey}
+-            modelKey={modelKey}
+-            name={getUtilityName(modelKey)}
+-            tooltipPlacement={isCT ? "right" : "left"}
+-          />
+-        ))}
+-        {range(size - modelKeys.length).map((index) => (
+-          <div className="flex-1 bg-black/15" key={index} />
+-        ))}
+-      </div>
++      <LoadoutSlotTile
++        key={slot}
++        className={"px-kit-slot px-kit-" + slot}
++        disableTooltip={isDragging}
++        dropKey={getDropKey(slot)}
++        emptyIcon={EMPTY_SLOT_ICONS[slot]}
++        isFiltered={isSelected && filter.group === slot}
++        item={getSlotItem(slot)}
++        menu={isSelected ? getSlotMenu(slot) : []}
++        onClick={(event) => {
++          event.stopPropagation();
++          onClickSideSlot(slot);
++        }}
++        team={team}
++        tooltipPlacement={isCT ? "right" : "left"}
++      />
+     );
+   }
+ 
+   const area = (
+     <div
+       className={clsx(
+-        "group/area flex h-full w-65 shrink-0",
+-        !isCT && "flex-row-reverse",
++        "px-kit-side font-display",
+         isAreaValidTarget &&
+           "outline-2 -outline-offset-2 outline-white outline-dashed"
+       )}
++      data-side={isCT ? "ct" : "t"}
+       data-loadout-team={team}
++      data-active={isSelected}
+       onClick={onClickArea}
+     >
+-      <div
+-        className={clsx(
+-          "flex w-16 flex-col items-center justify-center gap-1 transition-opacity duration-250",
+-          !isSelected && "opacity-30"
+-        )}
+-      >
+-        {getSideSlots(team).map((slot) => (
+-          <LoadoutSlotTile
+-            className="size-12 shrink-0"
+-            disableTooltip={isDragging}
+-            dropKey={getDropKey(slot)}
+-            emptyIcon={EMPTY_SLOT_ICONS[slot]}
+-            imageClassName="py-1.5"
+-            isFiltered={isSelected && filter.group === slot}
+-            item={getSlotItem(slot)}
+-            key={slot}
+-            menu={isSelected ? getSlotMenu(slot) : []}
+-            onClick={(event) => {
+-              event.stopPropagation();
+-              onClickSideSlot(slot);
+-            }}
+-            team={team}
+-          />
+-        ))}
+-      </div>
+-      <div className="relative flex-1">
+-        {agent !== undefined && (
+-          <LoadoutAgent
+-            className={clsx(
+-              "size-full transition-[opacity,filter] duration-250",
+-              !isSelected &&
+-                "opacity-50 brightness-50 group-hover/area:opacity-60 group-hover/area:brightness-80"
+-            )}
+-            item={agent}
+-          />
+-        )}
+-        <div
+-          className={clsx(
+-            "absolute top-3 left-1/2 w-max max-w-39 -translate-x-1/2 rounded-[3px] border px-1.5 py-0.5 text-[15px] font-bold whitespace-nowrap italic transition-all duration-250",
+-            isSelected
+-              ? [styles.highlight, "border-transparent text-black"]
+-              : [styles.unselectedTitle, "group-hover/area:opacity-60"]
+-          )}
+-        >
+-          {/* Room for the last italic letter, which leans past the text. */}
+-          <FitMarquee className="-mr-1" textClassName="pr-1">
+-            {translate(styles.title)}
+-          </FitMarquee>
+-        </div>
+-      </div>
++      <button type="button" className="px-kit-label" aria-pressed={isSelected}>
++        {translate(isCT ? "LoadoutEquipCT" : "LoadoutEquipT")}
++      </button>
++      {renderSideSlot("customplayer")}
++      <div className="px-kit-row">{gear.map(renderSideSlot)}</div>
++      <div className="px-kit-row">{accessories.map(renderSideSlot)}</div>
+     </div>
+   );
+ 
+   const grid = (
+-    <div
+-      className={clsx(
+-        "flex h-full w-125 shrink-0 gap-1.5 px-2 py-3.5 transition-opacity duration-250",
+-        !isSelected && "pointer-events-none opacity-0"
+-      )}
+-    >
+-      {renderUtilityColumn(LOADOUT_EQUIPMENT[team], 4)}
+-      <div className="group/column flex w-30 flex-col gap-1">
++    <div className="px-kit-grid font-display" data-side={isCT ? "ct" : "t"}>
++      <div className="group/column flex flex-col gap-1">
+         {renderTitle("secondary0")}
+         {renderGridSlot("secondary0")}
+         {renderTitle("secondary")}
+         {getGridSlots("secondary").slice(1).map(renderGridSlot)}
+       </div>
+-      <div className="group/column ml-1.5 flex w-30 flex-col gap-1">
++      <div className="group/column flex flex-col gap-1">
+         {renderTitle("smg")}
+         {getGridSlots("smg").map(renderGridSlot)}
+       </div>
+-      <div className="group/column ml-1.5 flex w-30 flex-col gap-1">
++      <div className="group/column flex flex-col gap-1">
+         {renderTitle("rifle")}
+         {getGridSlots("rifle").map(renderGridSlot)}
+       </div>
+-      {renderUtilityColumn(LOADOUT_GRENADES[team], 5)}
+     </div>
+   );
+ 
+   return (
+-    <div
+-      className={clsx(
+-        "font-display absolute top-0 flex h-full w-191",
+-        styles.color,
+-        isCT ? "left-0" : "right-0",
+-        isSelected ? "z-2" : "z-1"
+-      )}
+-    >
+-      <div
+-        className={clsx(
+-          "pointer-events-none absolute inset-0 transition-opacity duration-250",
+-          styles.background,
+-          !isSelected && "opacity-0"
+-        )}
+-      />
+-      {isCT ? (
+-        <>
+-          {area}
+-          {grid}
+-        </>
+-      ) : (
+-        <>
+-          {grid}
+-          {area}
+-        </>
+-      )}
+-    </div>
++    <>
++      {area}
++      {isSelected && grid}
++    </>
+   );
+ }
+diff --git a/app/sound.client.test.ts b/app/sound.client.test.ts
+index c39bf73..3fe3e94 100644
+--- a/app/sound.client.test.ts
++++ b/app/sound.client.test.ts
+@@ -109,14 +109,20 @@ describe("playSound", () => {
+     expect(fetch).not.toHaveBeenCalled();
+   });
+ 
+-  test("applies the event's pitch and its volume times the app volume", async () => {
++  test("keeps muted audio silent", async () => {
++    window.localStorage.setItem("appVolume", "0");
++    const { getAppVolume } = await import("./user-storage");
++    expect(getAppVolume()).toBe(0);
++  });
++
++  test("applies pitch, event volume, the saved slider and master gain", async () => {
+     window.localStorage.setItem("appVolume", "0.5");
+     const { playSound } = await importSounds();
+     playSound("generic_button_rollover");
+     await nextMacrotask();
+     const source = getSource("ui/panorama/generic_scroll_01.wav");
+     expect(source.playbackRate.value).toBe(1.4);
+-    expect(source.output?.gain.value).toBeCloseTo(0.05);
++    expect(source.output?.gain.value).toBeCloseTo(0.1 * 0.5 * 0.25);
+     expect(source.start).toHaveBeenCalledWith(10);
+   });
+ 
+@@ -153,10 +159,10 @@ describe("playSound", () => {
+     expect(select.playbackRate.value).toBe(1.2);
+     expect(select.start).toHaveBeenCalledWith(10);
+     const close = getSource("inventory_item_close_01.wav");
+-    expect(close.output?.gain.value).toBe(0.15);
++    expect(close.output?.gain.value).toBe(0.15 * 0.25);
+     expect(close.start).toHaveBeenCalledWith(10.1);
+     const slideIn = getSource("submenu_leveloptions_slidein_01.wav");
+-    expect(slideIn.output?.gain.value).toBe(0.1);
++    expect(slideIn.output?.gain.value).toBe(0.1 * 0.25);
+     expect(slideIn.start).toHaveBeenCalledWith(10.1);
+   });
+ 
+diff --git a/app/user-storage.ts b/app/user-storage.ts
+index c507256..0471bf0 100644
+--- a/app/user-storage.ts
++++ b/app/user-storage.ts
+@@ -11,6 +11,8 @@ import {
+ 
+ export const APP_VOLUME_STORAGE_KEY = "appVolume";
+ export const DEFAULT_APP_VOLUME = 1;
++// Keep the user's slider and mute setting while lowering the site's output.
++const MASTER_GAIN = 0.25;
+ 
+ export function cacheAuthenticatedUserId(value: string) {
+   return setToLocalStorage("userId", value);
+@@ -21,5 +23,8 @@ export function didUserAuthenticateInThisBrowser() {
+ }
+ 
+ export function getAppVolume() {
+-  return getTypedFromLocalStorage(APP_VOLUME_STORAGE_KEY, DEFAULT_APP_VOLUME);
++  return (
++    MASTER_GAIN *
++    getTypedFromLocalStorage(APP_VOLUME_STORAGE_KEY, DEFAULT_APP_VOLUME)
++  );
+ }
+diff --git a/app/sound-events.test.ts b/app/sound-events.test.ts
+index 9b77988..1f54fe4 100644
+--- a/app/sound-events.test.ts
++++ b/app/sound-events.test.ts
+@@ -4,7 +4,7 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
+ import { existsSync, readdirSync } from "node:fs";
+-import { join } from "node:path";
++import { join, normalize } from "node:path";
+ import { describe, expect, test } from "vitest";
+ import { isSoundName, SOUND_EVENTS, SoundEvent } from "./sound-events";
+ 
+@@ -20,7 +20,7 @@ describe("SOUND_EVENTS", () => {
+   });
+ 
+   test("uses every file in public/sounds", () => {
+-    const used = new Set(events.map(([, { file }]) => file));
++    const used = new Set(events.map(([, { file }]) => normalize(file)));
+     const files = readdirSync(SOUNDS_DIRECTORY, { recursive: true })
+       .map(String)
+       .filter((file) => file.endsWith(".wav"));
+diff --git a/app/components/hooks/use-settings-groups.ts b/app/components/hooks/use-settings-groups.ts
+--- a/app/components/hooks/use-settings-groups.ts
++++ b/app/components/hooks/use-settings-groups.ts
+@@ -65,6 +65,10 @@
+   label: string;
+ };
+ 
++function languageRank(name: string) {
++  return name === "english" ? 0 : name === "brazilian" ? 1 : 2;
++}
++
+ export function useSettingsGroups(): SettingsGroup[] {
+   const translate = useTranslate();
+   const { appShowUnlockFeed, viewerEnabled } = useRules();
+@@ -73,11 +77,14 @@
+   const stats = useRouteLoaderData<typeof settingsLoader>(
+     "routes/settings._index"
+   )?.stats;
+-  const languageOptions = languages.map(({ countries, name }) => ({
+-    image: `/images/flags/${countries[0].toUpperCase()}.svg`,
+-    label: translate(`Language$${name}`),
+-    value: name
+-  }));
++  // PixelSkins: English and Brazilian Portuguese come first; the sort keeps the others in order.
++  const languageOptions = languages
++    .map(({ countries, name }) => ({
++      image: `/images/flags/${countries[0].toUpperCase()}.svg`,
++      label: translate(`Language$${name}`),
++      value: name
++    }))
++    .sort((a, b) => languageRank(a.value) - languageRank(b.value));
+ 
+   const groups: (Omit<SettingsGroup, "fields"> & {
+     fields: (SettingsGroupField | false)[];
+diff --git a/app/auth.server.ts b/app/auth.server.ts
+--- a/app/auth.server.ts
++++ b/app/auth.server.ts
+@@ -6,6 +6,7 @@
+ import { redirect } from "react-router";
+ import { Authenticator } from "remix-auth";
+ import { getSession } from "~/session.server";
++import { isAdminRequest } from "./admin.server";
+ import { ApiStrategy } from "./api-strategy.server";
+ import { findUniqueUser } from "./models/user.server";
+ import { SteamStrategy } from "./steam-strategy.server";
+@@ -17,7 +18,8 @@
+   }
+ });
+ 
+-export async function getUserIdFromRequest(request: Request) {
++/** PixelSkins: who signed in with Steam, even while an admin edits another player. */
++export async function getSignedInUserId(request: Request) {
+   const session = await getSession(request.headers.get("cookie"));
+   const userId = session.get("userId") as unknown;
+   if (typeof userId !== "string") {
+@@ -26,6 +28,20 @@
+   return userId;
+ }
+ 
++/** PixelSkins: the player an admin is editing. Only counts while the admin login is valid. */
++export async function getEditedUserId(request: Request) {
++  const session = await getSession(request.headers.get("cookie"));
++  const userId = session.get("editedUserId") as unknown;
++  if (typeof userId !== "string" || !(await isAdminRequest(request))) {
++    return undefined;
++  }
++  return userId;
++}
++
++export async function getUserIdFromRequest(request: Request) {
++  return (await getEditedUserId(request)) ?? (await getSignedInUserId(request));
++}
++
+ export async function findRequestUser(request: Request) {
+   try {
+     const userId = await getUserIdFromRequest(request);
+diff --git a/app/middleware.server.ts b/app/middleware.server.ts
+--- a/app/middleware.server.ts
++++ b/app/middleware.server.ts
+@@ -3,14 +3,14 @@
+  *  Licensed under the MIT License. See License.txt in the project root for license information.
+  *--------------------------------------------------------------------------------------------*/
+ 
+-import { getUserIdFromRequest } from "./auth.server";
++import { getSignedInUserId } from "./auth.server";
+ import { removeTrailingDots } from "./middlewares/remove-trailing-dots.server";
+ import { removeTrailingSlashes } from "./middlewares/remove-trailing-slashes.server";
+ import { touchLastSeen } from "./models/user.server";
+ import { setMonitoringUser } from "./monitoring.server";
+ 
+ export async function middleware(request: Request, userId?: string) {
+-  userId ??= await getUserIdFromRequest(request);
++  userId ??= await getSignedInUserId(request);
+   await removeTrailingDots(request);
+   await removeTrailingSlashes(request);
+   if (userId !== undefined) {
+diff --git a/app/routes/api.action.preferences._index.tsx b/app/routes/api.action.preferences._index.tsx
+--- a/app/routes/api.action.preferences._index.tsx
++++ b/app/routes/api.action.preferences._index.tsx
+@@ -6,7 +6,7 @@
+ import { redirect } from "react-router";
+ import { z } from "zod";
+ import { api } from "~/api.server";
+-import { getUserIdFromRequest } from "~/auth.server";
++import { getSignedInUserId } from "~/auth.server";
+ import { isValidLanguage } from "~/data/languages";
+ import { middleware } from "~/middleware.server";
+ import {
+@@ -25,7 +25,7 @@
+ 
+ export const loader = api(async ({ request }: Route.LoaderArgs) => {
+   await middleware(request);
+-  const userId = await getUserIdFromRequest(request);
++  const userId = await getSignedInUserId(request);
+   if (!userId) {
+     return redirect("/");
+   }
+@@ -56,7 +56,7 @@
+   if (request.method !== "POST") {
+     throw methodNotAllowed;
+   }
+-  const userId = await getUserIdFromRequest(request);
++  const userId = await getSignedInUserId(request);
+   const preferences = z
+     .object({
+       background: z
+diff --git a/app/routes/api.action.resync._index.tsx b/app/routes/api.action.resync._index.tsx
+--- a/app/routes/api.action.resync._index.tsx
++++ b/app/routes/api.action.resync._index.tsx
+@@ -14,6 +14,7 @@
+ 
+ export type ApiActionResyncData = {
+   syncedAt: number;
++  userId: string;
+   inventory: string | null;
+   loadouts: UserLoadouts;
+ };
+@@ -23,6 +24,7 @@
+   const { id: userId, syncedAt, inventory } = await requireUser(request);
+   return Response.json({
+     syncedAt: syncedAt.getTime(),
++    userId,
+     inventory,
+     loadouts: await getUserLoadouts(userId)
+   } satisfies ApiActionResyncData);
+diff --git a/app/components/sync-indicator.tsx b/app/components/sync-indicator.tsx
+--- a/app/components/sync-indicator.tsx
++++ b/app/components/sync-indicator.tsx
+@@ -18,7 +18,8 @@
+   useAppContext,
+   useInventory,
+   useRules,
+-  useTranslate
++  useTranslate,
++  useUser
+ } from "./app-context";
+ import { FillSpinner } from "./fill-spinner";
+ import { Modal, ModalHeader } from "./modal";
+@@ -29,6 +30,7 @@
+   const { inventoryMaxItems, inventoryStorageUnitMaxItems } = useRules();
+   const [, setInventory] = useInventory();
+   const { setLoadouts } = useAppContext();
++  const user = useUser();
+   const [opacity, setOpacity] = useState(0);
+   const [showSyncErrorModal, setShowSyncErrorModal] = useState(false);
+   const [disableContinueButton, setDisableContinueButton] = useState(false);
+@@ -47,9 +49,15 @@
+     async function handleSyncError() {
+       setDisableContinueButton(true);
+       setShowSyncErrorModal(true);
+-      const { syncedAt, inventory, loadouts } = await retryOnNetworkError(() =>
+-        getJson<ApiActionResyncData>(ApiActionResyncUrl)
+-      );
++      const { syncedAt, inventory, loadouts, userId } =
++        await retryOnNetworkError(() =>
++          getJson<ApiActionResyncData>(ApiActionResyncUrl)
++        );
++      // PixelSkins: an admin started or stopped editing a player in another tab.
++      if (user !== undefined && userId !== user.id) {
++        window.location.reload();
++        return;
++      }
+       const resyncedInventory = loadOrCreateInventory(inventory, {
+         maxItems: inventoryMaxItems,
+         storageUnitMaxItems: inventoryStorageUnitMaxItems
+diff --git a/app/components/admin-edit-bar.tsx b/app/components/admin-edit-bar.tsx
+new file mode 100644
+--- /dev/null
++++ b/app/components/admin-edit-bar.tsx
+@@ -0,0 +1,38 @@
++/*---------------------------------------------------------------------------------------------
++ *  PixelSkins: shown on every page while an admin edits another player's inventory.
++ *--------------------------------------------------------------------------------------------*/
++
++import { Form } from "react-router";
++import { useAppContext, useTranslate } from "./app-context";
++import { ModalButton } from "./modal-button";
++
++export function AdminEditBar() {
++  const translate = useTranslate();
++  const { isEditingPlayer, user } = useAppContext();
++
++  if (!isEditingPlayer || user === undefined) {
++    return null;
++  }
++
++  // reloadDocument: the inventory on the page is only read when it loads.
++  return (
++    <Form
++      action="/admin?index"
++      className="font-display flex flex-wrap items-center justify-center gap-x-4 gap-y-2 bg-red-900 px-4 py-2 text-sm text-white"
++      method="post"
++      reloadDocument
++    >
++      <span className="min-w-0 truncate" role="status">
++        {translate("AdminEditing", user.name)}
++      </span>
++      <ModalButton
++        name="intent"
++        type="submit"
++        value="stop-editing"
++        variant="secondary"
++      >
++        {translate("AdminStopEditing")}
++      </ModalButton>
++    </Form>
++  );
++}
