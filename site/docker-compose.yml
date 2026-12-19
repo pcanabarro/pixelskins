@@ -21,11 +21,11 @@ services:
 
   # Creates/updates the tables, so the rules exist before the site starts.
   migrate:
-    image: &image pixelskins:${UPSTREAM_VERSION:-v2.54.0}
+    image: &image pixelskins:${UPSTREAM_VERSION:-v2.55.0}
     build:
       context: .
       args:
-        UPSTREAM_VERSION: ${UPSTREAM_VERSION:-v2.54.0}
+        UPSTREAM_VERSION: ${UPSTREAM_VERSION:-v2.55.0}
     entrypoint: ["npx", "prisma", "migrate", "deploy"]
     environment: &env
       DATABASE_URL: postgres://pixelskins:${POSTGRES_PASSWORD}@db:5432/pixelskins?schema=public
