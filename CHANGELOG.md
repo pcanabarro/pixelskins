@@ -12,7 +12,8 @@
 - **Sound:** the volume slider starts at 30% for new users.
 
 **Plugin**
-- Only the version number changes (1.0.3 to 1.0.4).
+- The default site is now <https://skin.pcanabarro.com>. On a server that already has `cfg/PixelSkins/config.cfg`, change
+  `invsim_url` there.
 
 ## 1.0.3
 

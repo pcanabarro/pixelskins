@@ -32,6 +32,17 @@ No open ports on the router. Create a tunnel in the Cloudflare dashboard with a 
 `CLOUDFLARE_TUNNEL_TOKEN`, `COMPOSE_PROFILES=tunnel` and `PUBLIC_URL` (the `https://` address) in `.env` and run
 `docker compose up -d`.
 
+## Publish it on Vercel
+
+<https://skin.pcanabarro.com> runs this way. `Dockerfile.vercel` is the same build as `Dockerfile`, for Vercel's Container Runtime
+(beta), and `vercel.json` picks the region. When you change `Dockerfile` or the upstream version, change `Dockerfile.vercel` too.
+
+1. Link this folder to a project (`vercel link`) and add a Postgres database, such as Neon from the Vercel Marketplace.
+2. Set `DATABASE_URL` and `SESSION_SECRET` in the project. `ADMIN_PASSWORD` is optional.
+3. Vercel does not run the `migrate` and `rules` steps of `docker-compose.yml`: run `prisma migrate deploy` and `rules.sql`
+   against the database yourself, with `PUBLIC_URL` set to the site address. Do it again when an upstream release has new migrations.
+4. `vercel deploy --prod`
+
 ## Admin page and copying skins
 
 `/admin` lists every player, with links to their inventory and Steam profile and a button to edit their skins. It needs `ADMIN_PASSWORD` in `.env` and answers 404 without it.

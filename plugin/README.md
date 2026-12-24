@@ -26,7 +26,7 @@ You need a CS2 dedicated server with [MetaMod:Source](https://www.sourcemm.net/d
 
 Check it with `css_plugins list` in the server console. Players sign in at the site, equip their skins and type `!ws` in game.
 
-The plugin uses <https://skin.canabarro.me>. To use [your own site](../site/README.md), change `invsim_url` in
+The plugin uses <https://skin.pcanabarro.com>. To use [your own site](../site/README.md), change `invsim_url` in
 `cfg/PixelSkins/config.cfg`. When updating, keep your copy of that file: the zip has the default one.
 
 > **Warning:** Valve's [server guidelines](https://blog.counter-strike.net/index.php/server_guidelines/) do not allow plugins
