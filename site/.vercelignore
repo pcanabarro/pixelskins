@@ -1,0 +1,9 @@
+# Only what Dockerfile.vercel needs. Never upload .env.
+*
+!theme
+!theme/**
+!patches
+!patches/**
+!Dockerfile.vercel
+!.dockerignore
+!vercel.json

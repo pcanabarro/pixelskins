@@ -5,7 +5,7 @@ Players sign in with Steam, pick knives, gloves and skins, and type `!ws` in gam
 
 <p align="center"><img src="docs/inventory.png" alt="PixelSkins inventory: weapon categories, a strip of other players to copy skins from, and the equipped knife, gloves and skins" width="900"></p>
 
-Live at <https://skin.canabarro.me>. Based on
+Live at <https://skin.pcanabarro.com>. Based on
 [Inventory Simulator](https://github.com/ianlucas/cs2-inventory-simulator) and its
 [CounterStrikeSharp plugin](https://github.com/ianlucas/cs2-css-inventory-simulator), by Ian Lucas (MIT).
 
@@ -29,7 +29,7 @@ It works on the phone too:
 
 | Folder | What it is |
 |---|---|
-| [`site/`](site/README.md) | The website and its database, in Docker. Optional HTTPS through Cloudflare Tunnel |
+| [`site/`](site/README.md) | The website and its database, in Docker. Runs on Vercel, or on your server with optional HTTPS through Cloudflare Tunnel |
 | [`plugin/`](plugin/README.md) | The CounterStrikeSharp plugin (.NET 10) |
 
 **Just want the plugin?** Get the zip from [Releases](https://github.com/pcanabarro/pixelskins/releases/latest) and follow the
